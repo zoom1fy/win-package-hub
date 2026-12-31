@@ -1,6 +1,7 @@
 //! Process bootstrap: tracing, runtime mode/data directory resolution, [`AppService`]
-//! construction, Tauri `setup` hook, background tasks (event pump, service start, window-show
-//! fallback) and graceful shutdown on application exit.
+//! construction, Tauri `setup` hook, background tasks (event pump, desktop notification task,
+//! service start, window-show fallback), tray creation and graceful shutdown on application
+//! exit.
 //!
 //! # Environment variables
 //!
@@ -32,6 +33,8 @@ use wingui_winget::WingetProvider;
 
 use crate::commands::show_main_window;
 use crate::events::spawn_event_pump;
+use crate::lifecycle::{create_tray, TRAY_ID};
+use crate::notifications::spawn_notification_task;
 use crate::state::DesktopState;
 use crate::SpectaBuilder;
 
@@ -430,17 +433,21 @@ pub fn create_service(
     builder.build()
 }
 
-/// Tauri `setup` hook: mounts events, creates the runtime, wires the event pump and starts
-/// background work.
+/// Tauri `setup` hook: mounts events, creates the runtime, wires the event pump, the tray icon
+/// and the notification task, and starts background work.
 ///
 /// Order matters and follows `docs/ipc.md`:
 /// 1. register the specta event types (`mount_events`),
 /// 2. build the service (settings, history DB, logs, providers), log the mode and paths,
-/// 3. subscribe to the event bus (synchronously) and spawn the `app://event` pump,
-/// 4. manage [`DesktopState`],
-/// 5. spawn `AppService::start()` (health check + refresh task + restart recovery),
-/// 6. spawn the window-show fallback timer (shows the still hidden window after
-///    [`WINDOW_FALLBACK_DELAY`] if the frontend never calls `ui_ready`).
+/// 3. manage [`DesktopState`],
+/// 4. subscribe to the event bus (synchronously) and spawn the `app://event` pump,
+/// 5. subscribe a second receiver (synchronously) and spawn the desktop notification task,
+/// 6. create the tray icon and its menu; if creation fails a warning is logged and the
+///    application continues without a tray (close-to-tray is ignored in that case),
+/// 7. spawn `AppService::start()` (health check + refresh task + restart recovery),
+/// 8. spawn the window-show fallback timer (shows the still hidden window after
+///    [`WINDOW_FALLBACK_DELAY`] if the frontend never calls `ui_ready` and the user has not
+///    hidden the window to the tray in the meantime).
 pub fn setup(
     app: &mut tauri::App,
     specta: &SpectaBuilder,
@@ -484,11 +491,31 @@ pub fn setup(
         tracing::warn!(%warning, "settings were reset after a load problem");
     }
 
-    // Subscribe before `start()` so the pump observes the health check and every later event.
-    // The returned join handle is dropped on purpose: the task keeps running detached until the
-    // event bus closes when the service is dropped at exit.
-    let _pump = spawn_event_pump(app.handle().clone(), &svc);
     app.manage(DesktopState::new(svc.clone(), data_dir, mode));
+
+    // Subscribe before `start()` so the pump observes the health check and every later event.
+    // The returned join handles are dropped on purpose: the tasks keep running detached until
+    // the event bus closes when the service is dropped at exit.
+    let _pump = spawn_event_pump(app.handle().clone(), &svc);
+    // Desktop notifications use their own subscription so slow notification work can never
+    // delay the `app://event` pump (and vice versa).
+    let _notifications = spawn_notification_task(app.handle().clone(), &svc);
+
+    match create_tray(app.handle()) {
+        Ok(()) => {
+            if let Some(state) = app.try_state::<DesktopState>() {
+                state.set_tray_available(true);
+            }
+            tracing::info!(tray_id = TRAY_ID, "system tray icon created");
+        }
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                "failed to create the system tray icon; continuing without a tray \
+                 (close-to-tray is disabled)"
+            );
+        }
+    }
 
     tauri::async_runtime::spawn(async move {
         if let Err(error) = svc.start().await {
@@ -505,14 +532,23 @@ pub fn setup(
 
 /// Spawns the timer that shows the main window if the frontend has not called `ui_ready`
 /// within `delay` (for example because the WebView failed to load or a script crashed).
+///
+/// The fallback is skipped when the frontend already called `ui_ready`, when the user closed
+/// the window to the tray before `ui_ready` (the window must not pop back up after the user
+/// hid it), or when the application is already exiting.
 pub fn spawn_window_fallback(app: AppHandle, delay: Duration) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(delay).await;
-        let already_ready = app
-            .try_state::<DesktopState>()
-            .is_some_and(|state| state.is_ui_ready());
-        if already_ready {
-            return;
+        if let Some(state) = app.try_state::<DesktopState>() {
+            if state.should_skip_window_fallback() {
+                tracing::debug!(
+                    ui_ready = state.is_ui_ready(),
+                    window_dismissed = state.is_window_dismissed(),
+                    exiting = state.is_exiting(),
+                    "window fallback skipped"
+                );
+                return;
+            }
         }
         tracing::warn!(
             delay_ms = delay.as_millis(),

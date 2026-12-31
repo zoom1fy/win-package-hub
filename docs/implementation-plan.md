@@ -340,7 +340,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   очередь, pin-операции и best-effort отображение, UI в Installed/Settings. Тесты
   парсера/плана с фикстурами.
 
-### T5.3. Tray, single instance, уведомления, выход — `[~]`
+### T5.3. Tray, single instance, уведомления, выход — `[x]`
 - **Зависимости:** T1.3, T3.3.
 - **Задача:** tray-иконка и меню, single-instance, close-to-tray, уведомления о
   завершении батча/ошибке при неактивном окне, подтверждение выхода при активных job'ах,
@@ -412,4 +412,5 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 | 2026-12-31 | T3.3 | тосты завершения single/batch с защитой от дублей/resync, «Повторить с принятием соглашений» (package; source — пояснение), upgrade-запросы из настроек, ARP без upgrade/install, копирование лога; 20 файлов / 186 тестов, typecheck/lint/build ok | 6527458 |
 | 2026-12-31 | T3.4 (прогон 1) | реальный UI smoke через CDP: отмена через UI (118 мс, пакет не установлен), install ripgrep 2.8 с, uninstall 259 мс, тосты/история/логи ок, очистка подтверждена; НАЙДЕН дефект: устаревший installed/upgrades в живой COM-сессии (лечится перезапуском) → T3.4a | 75f0ded |
 | 2026-12-31 | T3.4a + T3.4 | фикс: ComSession read-воркера сбрасывается FIFO-командой после любой мутации; gated live-тест 272→273→272 (40 с) и повторный UI-smoke без перезапуска (автообновление Installed/Discover ~7 с после тоста, очистка подтверждена); workspace 39 сьютов ok, clippy/fmt ok; T3.4 закрыт | 6ed555f |
-| 2026-12-31 | T5.5 | file-logging `<data_dir>/logs/wingui.log.*` + ротация 14 дн., panic hook, retention только терминальных job'ов (на старте и при смене настроек), диагностика (get/export через rfd, open_logs_folder, report_frontend_error) + секция в Settings; 399 passed / 0 failed, frontend 22 файла / 194 теста; clippy/fmt ok | см. `feat(logging-diag)` |
+| 2026-12-31 | T5.5 | file-logging `<data_dir>/logs/wingui.log.*` + ротация 14 дн., panic hook, retention только терминальных job'ов (на старте и при смене настроек), диагностика (get/export через rfd, open_logs_folder, report_frontend_error) + секция в Settings; 399 passed / 0 failed, frontend 22 файла / 194 теста; clippy/fmt ok | 4eb8e36 |
+| 2026-12-31 | T5.3 | tray (toggle/double-click, меню open/exit), close-to-tray, подтверждение выхода при активных job'ах (rfd), single-instance, уведомления Windows из Rust (job/батчи, только при скрытом/неактивном окне); 53 unit desktop + smoke 5 сценариев (close-to-tray, second instance 241 мс, exit 77 мс, confirm exit, notifications, tray clicks); workspace 39 сьютов ok, frontend 194 теста; manual: реальный тост/AUMID | см. `feat(tray)` |

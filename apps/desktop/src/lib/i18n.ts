@@ -397,9 +397,11 @@ export const ru = {
   "settings.ui.language.en": "English (в разработке)",
   "settings.ui.languageHint": "Английская локализация появится позже; сейчас интерфейс отображается на русском.",
   "settings.ui.closeToTray": "Сворачивать в трей при закрытии",
-  "settings.ui.closeToTrayHint": "Зарезервировано: скрытие окна в системный трей (T5.3).",
+  "settings.ui.closeToTrayHint":
+    "При закрытии окно скрывается в системный трей, а wingui продолжает работать в фоне.",
   "settings.ui.notifications": "Уведомления о завершении задач",
-  "settings.ui.notificationsHint": "Зарезервировано: системные уведомления (T5.3).",
+  "settings.ui.notificationsHint":
+    "Показывать уведомления Windows о завершении операций, когда окно скрыто или не в фокусе.",
   "settings.history.retentionDays": "Хранить историю, дней",
   "settings.history.retentionDaysHint": "От 1 до 3650 дней.",
   "settings.history.maxEntries": "Максимум записей истории",

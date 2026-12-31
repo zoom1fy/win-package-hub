@@ -26,7 +26,14 @@ wingui-winget = { path = "../../../crates/winget" }
 # WINGUI_FAKE_PROVIDER=1 (RuntimeMode::Fake). It is tiny and has no Windows-only code; T6.1
 # may move it behind a cargo feature if the release installer should not carry it at all.
 wingui-testkit = { path = "../../../crates/testkit" }
-tauri = { version = "2", features = [] }
+# `tray-icon` enables `tauri::tray::TrayIconBuilder` (system tray icon and menu).
+tauri = { version = "2", features = ["tray-icon"] }
+# Single instance: a second launch forwards its arguments to the running process and exits;
+# the running process shows/focuses its main window.
+tauri-plugin-single-instance = "2"
+# Native Windows notifications, sent from Rust only (the WebView gets no notification
+# capability and never calls the plugin).
+tauri-plugin-notification = "2"
 tauri-specta = { version = "=2.0.0", features = ["derive", "typescript"] }
 specta = { version = "=2.0.0", features = ["derive", "chrono04", "serde_json1"] }
 specta-typescript = "0.1"
