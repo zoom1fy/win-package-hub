@@ -154,6 +154,46 @@ export function monogram(name: string): string {
   return first.toUpperCase();
 }
 
+/**
+ * `true` when a version string carries no usable version (winget reports
+ * `"Unknown"` for ARP/MSIX records without a version resource, and some fields may
+ * simply be blank). The raw value is kept by callers for tooltips where useful.
+ */
+export function isUnknownVersion(version: string | null | undefined): boolean {
+  if (version == null) return true;
+  const normalized = version.trim().toLowerCase();
+  return normalized === "" || normalized === "unknown" || normalized === "неизвестно";
+}
+
+/** Display label for a version: the raw string unless it is missing/`Unknown`. */
+export function formatVersion(version: string | null | undefined, unknownLabel: string): string {
+  return isUnknownVersion(version) ? unknownLabel : (version as string).trim();
+}
+
+const versionCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/**
+ * Returns a copy of `versions` ordered newest-first using numeric-aware comparison
+ * (`2.56.1.2` before `2.9.0`, `2.104.0` before `2.56.0`). The providers do not
+ * guarantee an order, and winget details arrive newest-first while fixtures/tests
+ * may be ascending.
+ */
+export function sortVersionsNewestFirst(versions: readonly string[]): string[] {
+  return versions.slice().sort((a, b) => versionCollator.compare(b, a));
+}
+
+/**
+ * Installed winget records without a source are local ARP/MSIX entries: winget
+ * synthesises their ids (`ARP\...`, `MSIX\...`) from the registry and there is no
+ * catalog source to fetch updates or details from.
+ */
+export function isLocalWingetRecord(ref: {
+  provider: string;
+  source?: string | null;
+}): boolean {
+  return ref.provider === "winget" && !(ref.source ?? "").trim();
+}
+
 /** Formats an arbitrary diagnostic value as pretty JSON (for details blocks). */
 export function prettyJson(value: unknown): string {
   try {

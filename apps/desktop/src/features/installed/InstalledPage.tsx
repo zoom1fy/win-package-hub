@@ -9,8 +9,9 @@ import { TextInput } from "../../components/Input";
 import { PageHeader } from "../../components/PageHeader";
 import { SkeletonList } from "../../components/Skeleton";
 import { Switch } from "../../components/Switch";
+import { cx } from "../../lib/cx";
 import { settle, toastError, toastSuccess } from "../../lib/feedback";
-import { packageKey } from "../../lib/format";
+import { formatVersion, isLocalWingetRecord, isUnknownVersion, packageKey } from "../../lib/format";
 import { useT } from "../../lib/i18n";
 import { useForceRefreshInstalled, useSubmitJobMutation } from "../../lib/mutations";
 import { isCatalogUsable } from "../../lib/queries";
@@ -48,27 +49,47 @@ function InstalledRow({
 }: InstalledRowProps) {
   const t = useT();
   const activeJob = useJobsStore((state) => selectActiveJobForPackage(state, item.package));
+  const localRecord = isLocalWingetRecord(item.package);
+  const unknownVersion = isUnknownVersion(item.installed_version);
 
   return (
     <li className="pkg-row">
       <div className="pkg-row__main">
         <div className="pkg-row__package">
           <div className="pkg-row__name-line">
-            <span className="pkg-row__name">{item.name}</span>
+            <span className="pkg-row__name" title={item.name}>
+              {item.name}
+            </span>
             {upgrade ? (
-              <Badge tone="warning" icon="arrow-up">
-                {t("installed.upgradeAvailable", { version: upgrade.available_version })}
+              <Badge tone="warning" icon="arrow-up" title={`${item.installed_version} → ${upgrade.available_version}`}>
+                {t("installed.upgradeAvailable", {
+                  version: formatVersion(upgrade.available_version, "—"),
+                })}
+              </Badge>
+            ) : null}
+            {localRecord ? (
+              <Badge tone="neutral" icon="info" title={t("installed.localRecordHint")}>
+                {t("installed.localRecord")}
               </Badge>
             ) : null}
           </div>
           <div className="pkg-row__meta">
-            <span className="pkg-row__id">{item.package.id}</span>
+            <span className="pkg-row__id" title={item.package.id}>
+              {item.package.id}
+            </span>
             {item.publisher ? <span> · {item.publisher}</span> : null}
             {item.package.source ? <span> · {item.package.source}</span> : null}
           </div>
         </div>
-        <div className="pkg-row__version" title={t("installed.col.version")}>
-          {item.installed_version}
+        <div
+          className={cx("pkg-row__version", unknownVersion && "is-unknown")}
+          title={
+            unknownVersion
+              ? t("installed.versionUnknownHint", { raw: item.installed_version || "—" })
+              : item.installed_version
+          }
+        >
+          {formatVersion(item.installed_version, t("installed.versionUnknown"))}
         </div>
         <div className="pkg-row__scope">
           <Badge tone="neutral">{scopeLabel(t, item.scope)}</Badge>
@@ -167,6 +188,7 @@ export function InstalledPage() {
       : null;
 
   const hasInstalled = allItems.length > 0;
+  const filtersActive = filter.trim().length > 0 || onlyUpgradable;
 
   return (
     <div className="page">
@@ -194,8 +216,12 @@ export function InstalledPage() {
           onCheckedChange={setOnlyUpgradable}
           label={t("installed.onlyUpgradable")}
         />
-        <span className="toolbar__count">
-          {installedQuery.data ? t("installed.count", { count: allItems.length }) : null}
+        <span className="toolbar__count" aria-live="polite">
+          {installedQuery.data
+            ? filtersActive
+              ? t("installed.shown", { shown: items.length, total: allItems.length })
+              : t("installed.count", { count: allItems.length })
+            : null}
         </span>
       </div>
 

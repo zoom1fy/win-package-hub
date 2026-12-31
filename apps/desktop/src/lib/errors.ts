@@ -216,21 +216,58 @@ export function describeError(
   };
 }
 
-const PROVIDER_REASONS: Record<string, string> = {
-  winmd_missing: "Не найден компонент Windows.Management.Deployment (winmd).",
-  app_installer_missing: "App Installer (winget) не установлен или не зарегистрирован.",
-  worker_unavailable: "Не удалось запустить рабочий поток winget.",
-  com_activation_failed: "Не удалось подключиться к COM-серверу winget.",
-  worker_failed: "Сбой рабочего потока winget.",
-  timeout: "Проверка состояния winget заняла слишком много времени.",
-  no_usable_sources: "Нет доступных источников пакетов.",
-  version_unavailable: "Не удалось определить версию winget.",
-  sources_unavailable: "Не удалось получить список источников winget.",
+interface ProviderReasonInfo {
+  text: string;
+  hint: string;
+}
+
+const PROVIDER_REASONS: Record<string, ProviderReasonInfo> = {
+  winmd_missing: {
+    text: "Не найден компонент Windows.Management.Deployment (winmd).",
+    hint: "Файл Microsoft.Management.Deployment.winmd должен лежать рядом с wingui.exe. Переустановите или пересоберите приложение.",
+  },
+  app_installer_missing: {
+    text: "App Installer (winget) не установлен или не зарегистрирован.",
+    hint: "Установите или обновите App Installer из Microsoft Store и нажмите «Повторить проверку».",
+  },
+  worker_unavailable: {
+    text: "Не удалось запустить рабочий поток winget.",
+    hint: "Перезапустите приложение. Если ошибка повторяется, проверьте журнал приложения.",
+  },
+  com_activation_failed: {
+    text: "Не удалось подключиться к COM-серверу winget.",
+    hint: "Проверьте, что winget работает (команда winget --version в терминале), и повторите проверку.",
+  },
+  worker_failed: {
+    text: "Сбой рабочего потока winget.",
+    hint: "Повторите проверку или перезапустите приложение.",
+  },
+  timeout: {
+    text: "Проверка состояния winget заняла слишком много времени.",
+    hint: "Проверьте подключение к сети и повторите проверку.",
+  },
+  no_usable_sources: {
+    text: "Нет доступных источников пакетов.",
+    hint: "Проверьте список источников (winget source list) и повторите проверку.",
+  },
+  version_unavailable: {
+    text: "Не удалось определить версию winget.",
+    hint: "Обновите App Installer или проверьте работу команды winget --version.",
+  },
+  sources_unavailable: {
+    text: "Не удалось получить список источников winget.",
+    hint: "Проверьте подключение к сети и повторите проверку.",
+  },
 };
 
 /** Localises a provider status `reason` code; unknown reasons are shown verbatim. */
 export function describeProviderReason(reason: string): string {
-  return PROVIDER_REASONS[reason] ?? reason;
+  return PROVIDER_REASONS[reason]?.text ?? reason;
+}
+
+/** Actionable hint for a provider status `reason` code; `null` for unknown reasons. */
+export function describeProviderReasonHint(reason: string): string | null {
+  return PROVIDER_REASONS[reason]?.hint ?? null;
 }
 
 /** Helper for tests and call sites that only have an `ApiError`. */

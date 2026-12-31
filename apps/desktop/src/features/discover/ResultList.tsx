@@ -29,7 +29,8 @@ function ResultRow({
   const installed = badges.findInstalled(hit.package);
   const upgrade = badges.findUpgrade(hit.package);
   const activeJob = useJobsStore((state) => selectActiveJobForPackage(state, hit.package));
-  const meta = [hit.publisher, hit.latest_version, hit.package.source].filter(Boolean).join(" · ");
+  const meta = [hit.publisher, hit.latest_version].filter(Boolean).join(" · ");
+  const source = hit.package.source;
 
   return (
     <li>
@@ -46,6 +47,14 @@ function ResultRow({
           <span className="result-row__top">
             <span className="result-row__name">{hit.name}</span>
             <span className="result-row__badges">
+              {source ? (
+                <Badge
+                  tone={source === "msstore" ? "info" : "neutral"}
+                  title={t("discover.sourceTitle", { source })}
+                >
+                  {source}
+                </Badge>
+              ) : null}
               {activeJob ? (
                 <Badge tone="info" icon="clock">
                   {jobActionLabel(t, activeJob.action)}
