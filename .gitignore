@@ -1,5 +1,6 @@
 # Rust
 /target/
+/tools/winget-bindgen/target/
 **/*.rs.bk
 *.pdb
 
