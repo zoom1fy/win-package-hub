@@ -4,6 +4,18 @@
 //! worker thread that is started lazily on the first mutation; because winget's COM server
 //! is out-of-proc, the read worker keeps answering `FindPackages` calls while a mutation is
 //! in flight on the mutation worker.
+//!
+//! Connected winget catalogs snapshot the machine state at `Connect` time (for example the
+//! composite `LocalCatalogs` catalog used by `installed`/`upgrades` and the remote composite
+//! catalog used for installed correlation in `search`/`details`). To make the same client
+//! see the result of a mutation without restarting the process, every mutation attempt
+//! (success, non-success status, error or cancellation) resets both workers: the read
+//! worker drops its `ComSession` (and with it `PackageManager` and every connected catalog)
+//! and the mutation worker does the same. Resets are queued as ordinary commands, so they
+//! are FIFO-ordered after the mutation and before any later read; the next read lazily
+//! activates a fresh `PackageManager` and reconnects catalogs on first use. A failed
+//! re-activation is reported to that read and retried by the next one; reset failures never
+//! panic and never hide the mutation result.
 
 use crate::com::session::ComSession;
 use crate::dto::{
@@ -20,7 +32,7 @@ const RPC_E_CHANGED_MODE: i32 = 0x8001_0106u32 as i32;
 /// `COINIT_MULTITHREADED`.
 const COINIT_MULTITHREADED: u32 = 0x0;
 
-type Job = Box<dyn FnOnce(&mut ComSession) + Send + 'static>;
+type Job = Box<dyn FnOnce(&mut SessionSlot) + Send + 'static>;
 
 /// Client for the Windows Package Manager COM API (reads and user-scope mutations).
 ///
@@ -215,7 +227,30 @@ impl WingetClient {
                 }
             }
         };
-        dispatch(sender, operation)
+        let sender_for_reset = sender.clone();
+        let result = dispatch(sender, operation);
+        // Catalogs snapshot installed state at Connect time, and a failed/cancelled
+        // mutation may still have changed the machine. Drop both cached COM sessions
+        // before returning (also on error) so the next read reconnects fresh state.
+        // Reset errors are logged and never replace the mutation result; the next read
+        // retries activation on its own.
+        self.reset_after_mutation(sender_for_reset);
+        result
+    }
+
+    fn reset_after_mutation(&self, mutator_sender: Sender<Job>) {
+        if let Err(err) = dispatch_reset(mutator_sender) {
+            tracing::warn!(
+                error = %err,
+                "failed to reset mutation COM session after mutation"
+            );
+        }
+        if let Err(err) = self.reader.reset_session() {
+            tracing::warn!(
+                error = %err,
+                "failed to reset read COM session after mutation"
+            );
+        }
     }
 }
 
@@ -285,6 +320,11 @@ impl WorkerHandle {
         dispatch(self.sender()?, operation)
     }
 
+    /// Queues a session reset on this worker and waits until it has been executed.
+    fn reset_session(&self) -> Result<(), WingetError> {
+        dispatch_reset(self.sender()?)
+    }
+
     fn shutdown(&mut self) {
         let sender = match self.jobs.lock() {
             Ok(mut guard) => guard.take(),
@@ -309,16 +349,75 @@ where
     F: FnOnce(&mut ComSession) -> Result<T, WingetError> + Send + 'static,
 {
     let (reply_tx, reply_rx) = mpsc::sync_channel::<Result<T, WingetError>>(1);
-    let job: Job = Box::new(move |session| {
+    let job: Job = Box::new(move |slot| {
         // The receiver may already be gone if the caller was dropped while waiting.
-        let _ = reply_tx.send(operation(session));
+        let _ = reply_tx.send(slot.with(operation));
     });
-    sender
-        .send(job)
-        .map_err(|_| WingetError::WorkerUnavailable("COM worker thread has stopped".to_owned()))?;
+    send_job(sender, job)?;
     reply_rx.recv().map_err(|_| {
         WingetError::WorkerUnavailable("COM worker thread stopped before replying".to_owned())
     })?
+}
+
+/// Queues a job that drops the worker's cached `ComSession` (and waits for it to run).
+///
+/// FIFO ordering on the worker channel guarantees that jobs queued after the reset see a
+/// fresh session, while jobs queued before it finish on the old session first.
+fn dispatch_reset(sender: Sender<Job>) -> Result<(), WingetError> {
+    let (reply_tx, reply_rx) = mpsc::sync_channel::<Result<(), WingetError>>(1);
+    let job: Job = Box::new(move |slot| {
+        slot.reset();
+        let _ = reply_tx.send(Ok(()));
+    });
+    send_job(sender, job)?;
+    reply_rx.recv().map_err(|_| {
+        WingetError::WorkerUnavailable("COM worker thread stopped before replying".to_owned())
+    })?
+}
+
+fn send_job(sender: Sender<Job>, job: Job) -> Result<(), WingetError> {
+    sender
+        .send(job)
+        .map_err(|_| WingetError::WorkerUnavailable("COM worker thread has stopped".to_owned()))
+}
+
+/// Cached `ComSession` of one COM worker thread.
+///
+/// The session is created eagerly on worker startup, dropped by a reset job and recreated
+/// lazily by the next job. While it is `None` (or after a failed re-activation) every job
+/// retries activation, so a transient failure does not poison the worker.
+struct SessionSlot {
+    session: Option<ComSession>,
+}
+
+impl SessionSlot {
+    fn new() -> Result<Self, WingetError> {
+        Ok(Self {
+            session: Some(ComSession::new()?),
+        })
+    }
+
+    fn with<T, F>(&mut self, operation: F) -> Result<T, WingetError>
+    where
+        F: FnOnce(&mut ComSession) -> Result<T, WingetError>,
+    {
+        if self.session.is_none() {
+            self.session = Some(ComSession::new()?);
+        }
+        match self.session.as_mut() {
+            Some(session) => operation(session),
+            None => Err(WingetError::WorkerUnavailable(
+                "COM session was not initialized".to_owned(),
+            )),
+        }
+    }
+
+    fn reset(&mut self) {
+        // Dropping the session releases PackageManager and every connected catalog on the
+        // owning MTA thread; the next job activates a fresh PackageManager and reconnects
+        // catalogs lazily.
+        self.session = None;
+    }
 }
 
 /// Owns the thread's COM apartment initialization.
@@ -362,8 +461,8 @@ fn worker_main(jobs: &Receiver<Job>, ready: SyncSender<Result<(), WingetError>>)
             return;
         }
     };
-    let mut session = match ComSession::new() {
-        Ok(session) => session,
+    let mut slot = match SessionSlot::new() {
+        Ok(slot) => slot,
         Err(err) => {
             let _ = ready.send(Err(err));
             return;
@@ -373,9 +472,9 @@ fn worker_main(jobs: &Receiver<Job>, ready: SyncSender<Result<(), WingetError>>)
         return;
     }
     while let Ok(job) = jobs.recv() {
-        job(&mut session);
+        job(&mut slot);
     }
-    drop(session);
+    drop(slot);
     drop(apartment);
 }
 

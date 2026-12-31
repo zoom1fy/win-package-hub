@@ -293,3 +293,173 @@ outcome «Выполнено» (без версии). Лог открылся (7
   приложения. Фронтенд-код не изменялся; контрольные проверки фронта запущены и прошли:
   `npm run typecheck`, `npm run lint`, `npm run test -- --run` (20 файлов, 186 тестов),
   `npm run build` (в составе сборки).
+
+## Повторный прогон после T3.4a
+
+Дата: 2026-12-31 (UTC-логи; локальное время UTC+3). Пункт плана T3.4a: устранить
+устаревший `installed`/`upgrades` в долгоживущей COM-сессии и подтвердить автообновление
+UI без перезапуска приложения.
+
+### Причина дефекта и исправление
+
+- **Что кэшировалось:** read-воркер `WingetClient` держит один `ComSession` с
+  `PackageManager` и подключёнными каталогами (`crates/winget/src/com/session.rs`).
+  `PackageCatalog` — снимок состояния на момент `Connect`: `installed()` и `upgrades()`
+  используют закэшированный композитный `local_catalog` (`LocalCatalogs`), а
+  `search`/`details` — закэшированные `search_catalog`/`scoped_search_catalogs`/
+  `source_catalogs`, также коррелирующие с установленным состоянием. Первый же
+  `installed()` при старте приложения подключал `local_catalog` (272 записи), и он
+  оставался неизменным до конца жизни процесса. `reset_local_catalog()` в
+  `com/mutate.rs` сбрасывал кэш только **мутационного** воркера (и только в
+  retry-ветке `lookup_installed_version` после install/upgrade); read-воркер не
+  сбрасывался никогда, а uninstall не вызывал сброс вообще. Поэтому ни `force: true` в
+  runtime, ни ручное «Обновить» не помогали — устаревшим был именно снимок каталога в
+  read-сессии, а не кэш runtime.
+- **Исправление:** `crates/winget/src/com/mutate.rs` — `lookup_installed_version()`
+  теперь сбрасывает `local_catalog` перед каждой попыткой чтения (исключает и возврат
+  старой версии после upgrade). `crates/winget/src/client.rs` — воркер хранит сессию в
+  `SessionSlot` (`Option<ComSession>`); после **любого** завершения мутации
+  (`install`/`uninstall`/`upgrade`: успех, не-Success статус, ошибка, отмена)
+  `run_mutation()` до возврата результата шлёт FIFO-команду сброса в мутационный и
+  read-воркеры и дожидается её выполнения (`dispatch_reset`). Сброс роняет `ComSession`
+  вместе с `PackageManager` и всеми каталогами; следующее чтение лениво активирует новый
+  `PackageManager` и заново подключает каталоги. Ошибка сброса логируется
+  (`tracing::warn`) и не подменяет результат мутации; ошибка повторной активации
+  возвращается этому чтению, а следующее чтение пытается снова (сессия остаётся `None`).
+- **Конкурентность/таймауты:** сброс — обычная команда в очереди воркера, поэтому он не
+  теряется и не подвешивает очередь; если read-воркер в этот момент выполняет долгий
+  поиск, сброс выполнится после него, а последующий refresh встанет в очередь уже после
+  сброса. Возврат из `WingetProvider::install/uninstall/upgrade` (а значит и
+  `DataChanged`-refresh runtime) происходит после завершения сброса. Ожидание сброса
+  ограничено временем текущей read-операции; дедлоков нет (read- и mutate-воркеры не
+  зависят друг от друга). `WingetProvider` не менялся.
+- **Файлы:** `crates/winget/src/client.rs`, `crates/winget/src/com/mutate.rs`,
+  `crates/winget/tests/live_mutations.rs` (новый gated live-тест
+  `live_provider_installed_refreshes_after_mutations`), `docs/smoke-t3.4.md` (этот
+  раздел). Runtime/desktop backend и фронтенд не менялись.
+
+### Сборка и подготовка
+
+- `npm run build` — OK (те же ассеты `index-DOadZMOn.css`, `index-B7uK6F07.js`, фронтенд
+  не менялся); `npm run tauri -- build --debug --no-bundle` — OK,
+  `target/debug/wingui.exe` 23 710 720 байт, 31.12.2026 19:34:32.
+- Запуск: `target/debug/wingui.exe` с чистым
+  `WINGUI_DATA_DIR=C:\Users\Ivan\AppData\Local\Temp\wingui-t34a\data`,
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`, без
+  `WINGUI_FAKE_PROVIDER`; pid 27 388, `runtime_mode="winget"`, провайдер
+  `Windows Package Manager · Готов · 1.30.320`.
+- До начала: `winget list --id BurntSushi.ripgrep.MSVC --exact` → не найден (код
+  `-1978335212`), `list_installed(force:false)` → 272 записи без ripgrep.
+- Артефакты прогона (скрипты CDP, JSON-результаты, скриншоты, логи, `data\`) сохранены в
+  `C:\Users\Ivan\AppData\Local\Temp\wingui-t34a\`.
+
+### Gated live-тест провайдера
+
+`crates/winget/tests/live_mutations.rs::live_provider_installed_refreshes_after_mutations`
+(тот же `WingetProvider`/`WingetClient` без пересоздания; `WINGUI_TEST_WINGET=1`).
+Второй полный прогон (все live-тесты `cargo test -p wingui-winget --tests -- --ignored
+--nocapture`; суммарно 39,79 с):
+
+| Шаг | Результат | Время |
+|---|---|---|
+| `installed()` до | 272 записи, пакета нет | 3 690 мс |
+| `upgrades()` до | 33 записи, пакета нет | 2 991 мс |
+| `install` (user, silent, agreements=true, version=None) | `Succeeded`, `installed_version=Some(16.0.0)` | 2 562 мс |
+| `installed()` в том же провайдере | **273** записи; найден `BurntSushi.ripgrep.MSVC`, `RipGrep MSVC`, `16.0.0` | 3 541 мс |
+| `upgrades()` | 33 записи; ripgrep не предлагается | 2 984 мс |
+| `installed()` повторно после `upgrades()` | **273** записи; пакет на месте, `16.0.0` | 3 420 мс |
+| `uninstall` | `Succeeded` | 250 мс |
+| `installed()` в том же провайдере | **272** записи; пакета нет | 3 945 мс |
+| `upgrades()` | 33 записи; ripgrep нет | 2 974 мс |
+| `installed()` повторно после `upgrades()` | **272** записи; пакета нет | 3 404 мс |
+| свежий `WingetClient::new().installed(0)` | **272** записи; пакета нет | 3 516 мс |
+| `winget list --id … --exact` | пакет не найден, код `-1978335212` | — |
+| `Packages`/`Links` | следов `BurntSushi`/`ripgrep`/`rg` нет | — |
+
+В первом прогоне (40,14 с) — те же числа: install 2 913 мс, uninstall 239 мс,
+272 → 273 → 272. Полный набор live-тестов после фикса: `live.rs` 1/1,
+`live_mutations.rs` 2/2 (включая `live_export_returns_sources_and_packages`),
+`live_provider.rs` 7/7.
+
+### UI-smoke без перезапуска приложения
+
+1. **Установка:** Discover → `ripgrep` (9 совпадений, 1 620 мс) →
+   `BurntSushi.ripgrep.MSVC` (детали 165 мс, бейдж «Не установлен») → «Установить» →
+   диалог (29 мс): версия `__latest__` (16.0.0), scope `user`, mode `silent`, чекбоксы
+   `[false, false]` → подтверждение. Тост «Установлено» — **2 604 мс** от submit. Лог
+   задачи: `winget install started` 16:35:05.051Z, `finished: status=Success
+   installed_version=16.0.0` 16:35:07.621Z (сброс сессии выполнен до этой строки).
+2. **Автообновление Discover (без перезапуска и без ручного обновления):** после
+   `DataChanged(installed)` через **6 837 мс** после терминального тоста (9 441 мс от
+   submit) бейдж в деталях сменился на «Установлено · 16.0.0», действие — «Удалить»; в
+   строке результата появился бейдж «Установлено»
+   (`R RipGrep MSVC winget Установлено BurntSushi.ripgrep.MSVC BurntSushi · 16.0.0`).
+3. **«Установленные» после установки (без «Обновить»):** страница загрузилась за 206 мс,
+   «Установлено: 273»; фильтр `ripgrep` — «Показано 1 из 273», строка `RipGrep MSVC ·
+   BurntSushi.ripgrep.MSVC · BurntSushi · winget · 16.0.0 · Неизвестно · Удалить»; тоста
+   «Список установленных пакетов обновлён» нет. IPC `list_installed(force:false)` → 273
+   записи с пакетом за 10 мс (runtime-кэш уже обновлён).
+4. **Удаление из открытой страницы «Установленные»:** поиск `ripgrep` → «Удалить» →
+   диалог «Удаление пакета» (id, источник `winget`, версия 16.0.0, область «Неизвестно»,
+   селектов нет) → подтверждение. Тост «Удалено» — **287 мс** от submit (фаза
+   «Установка» на 235 мс — прежнее косметическое наблюдение). Лог задачи: `started`
+   16:35:37.784Z, `finished: status=Success` 16:35:38.040Z.
+5. **Автообновление открытой страницы «Установленные»:** через **7 195 мс** после
+   терминального тоста (7 483 мс от submit) строка ripgrep исчезла, счётчик сменился на
+   «Показано 0 из 272», пустое состояние «Ничего не найдено»; hash остался `#/installed`,
+   ручное «Обновить» не нажималось.
+6. **После удаления:** IPC `list_installed(force:false)` → 272 без ripgrep (10 мс),
+   `list_upgrades(force:false)` → 33 без ripgrep. Discover → `ripgrep`: 9 совпадений,
+   бейджи строки — только `["winget"]` (без «Установлено»), в деталях — «Не установлен»,
+   действие — «Установить». «История»: `Install BurntSushi.ripgrep.MSVC · Выполнено ·
+   31.12.2026, 19:35 · 2,6 с` и `Uninstall BurntSushi.ripgrep.MSVC · Выполнено ·
+   31.12.2026, 19:35 · 258 мс`. Логи задач — в `data\logs\jobs\*.log` (891 и 716 байт,
+   содержат все ожидаемые строки, включая `status=Success`).
+7. **Задержка автообновления ~7 с** объясняется тем, что после сброса read-сессии
+   `refresh_and_notify` заново подключает композитный локальный каталог и выполняет оба
+   полных скана (`installed()` ~3,5–4 с, затем `upgrades()` ~3 с в том же воркере).
+   Данные корректны; при необходимости задержку можно оптимизировать отдельно.
+
+### Очистка и завершение приложения
+
+- Приложение закрыто штатно через `CloseMainWindow` (pid 27 388); `exitcode.txt` = 0,
+  stdout заканчивается строками `application is exiting; shutting down the runtime` и
+  `runtime shutdown complete`, stderr пуст.
+- После закрытия: процессов `wingui`/`rg`/`winget` нет, слушатель порта 9222
+  отсутствует; `winget list --id BurntSushi.ripgrep.MSVC --exact --disable-interactivity`
+  → «Не найдены установленные пакеты…» (код `-1978335212`); в
+  `%LOCALAPPDATA%\Microsoft\WinGet\Packages` и `...\Links` совпадений
+  `ripgrep|BurntSushi|rg(.exe)` нет; пустой `%TEMP%\wingui-logs` удалён.
+- Временные артефакты оставлены в `C:\Users\Ivan\AppData\Local\Temp\wingui-t34a\`:
+  `data\` (jobs.sqlite3, settings.json, logs\jobs), `ready.json`, `b1-result.json`,
+  `b4a-result.json`, `b4b-result.json`, `check-installed-273.json`,
+  `check-after-uninstall.json`, скриншоты `installed-273.png`,
+  `after-uninstall-discover.png`, `stdout.log`, `stderr.log`, `exitcode.txt`, скрипты.
+
+### Проверки
+
+- `cargo fmt --all -- --check` — OK.
+- `cargo clippy -p wingui-winget --all-targets -- -D warnings` — OK;
+  `cargo clippy --workspace --all-targets -- -D warnings` — OK (только прежние
+  предупреждения манифеста о неиспользуемых workspace-зависимостях `anyhow`/
+  `windows-core`).
+- `cargo test -p wingui-winget` — 83 unit-теста + 1 doc-test прошли, live-тесты ignored.
+- Gated live (`WINGUI_TEST_WINGET=1 cargo test -p wingui-winget --tests -- --ignored
+  --nocapture`) — все прошли: `live` 1/1, `live_mutations` 2/2, `live_provider` 7/7.
+- `cargo test --workspace --no-fail-fast` — все 39 тестовых бинарей/наборов зелёные,
+  0 failed (включая desktop/runtime/helper/platform/testkit).
+- Фронтенд не менялся; `npm run build` в составе desktop-сборки прошёл с теми же
+  хешами ассетов, что и в T3.4.
+
+### Остатки (вне объёма T3.4a)
+
+- Косметические наблюдения T3.4 не исправлялись: английские префиксы `Install/Uninstall`
+  в заголовках задач; подпись фазы «Установка» в инлайн-прогрессе uninstall; `log_path`
+  для portable-пакета указывает на `%TEMP%\wingui-logs\<job-id>.log`, который winget не
+  создаёт.
+- `upgrade` использует тот же сброс в `WingetClient::run_mutation`, но реальный
+  upgrade-сценарий (установка старой версии → обновление) в T3.4a не гонялся: на
+  последней версии проверен только `NoApplicableUpgrade` в T0.3; для T4.4/VM имеет
+  смысл добавить gated live-проверку upgrade → `installed()`/`upgrades()`.
+- Автообновление после мутации занимает ~6,8–7,2 с (переподключение каталога + полный
+  скан installed/upgrades); при желании можно оптимизировать в T6/производительности.

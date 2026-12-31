@@ -250,7 +250,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 - **Проверка:** typecheck/lint/test/build; smoke с FakeProvider.
 - **Выход:** пользователь может ставить/удалять/обновлять пакеты из UI.
 
-### T3.4. Smoke мутаций на реальной машине — `[~]` (требует явного разрешения/ручного контроля)
+### T3.4. Smoke мутаций на реальной машине — `[x]` (выполнен после T3.4a)
 - **Зависимости:** T3.1–T3.3.
 - **Задача:** прогнать user-scope install → cancel (на загрузке) → install → uninstall
   для безопасного тестового пакета, проверить события/историю/refresh; убедиться, что
@@ -260,7 +260,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   в долгоживущей COM-сессии после мутаций (см. T3.4a). T3.4 закрывается после T3.4a и
   повторной проверки автообновления UI без перезапуска.
 
-### T3.4a. Fix: свежий `installed`/`upgrades` после мутаций в одной COM-сессии — `[~]`
+### T3.4a. Fix: свежий `installed`/`upgrades` после мутаций в одной COM-сессии — `[x]`
 - **Зависимости:** T3.4 (найденный дефект).
 - **Задача:** устранить устаревший список установленных/обновлений в долгоживущей
   COM-сессии `WingetProvider`/`WingetClient` после install/uninstall/upgrade (кэш
@@ -355,7 +355,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   `tauri-plugin-updater` (подписанный манифест, отложенное применение при активных
   job'ах/helper'е) с конфигом-заглушкой для ключей.
 
-### T5.5. Логи, panic hook, retention — `[ ]`
+### T5.5. Логи, panic hook, retention — `[~]`
 - **Зависимости:** T3.2.
 - **Задача:** tracing с полями job_id/provider/action/hresult, rolling-логи, panic hook
   (в т.ч. helper), retention/очистка истории и логов, ротация, `report_frontend_error`,
@@ -410,4 +410,5 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 | 2026-12-31 | T2.3 | фронт на реальных данных: 16 файлов / 107 тестов, typecheck/lint/build ok; реальный read-only smoke через CDP: провайдер Ready 1.30.320, Updates badge 33, Installed 272 (175 «Локальная запись»), поиск git → 50/truncated, детали Git.Git (81 версия), ошибка timeout с retry; ARP/Unknown UX исправлены | d2ef7f5 |
 | 2026-12-31 | T4.3 | helper UI: индикатор в sidebar, карточка в Sources (stop/restart), waiting_for_elevation (UAC) в JobCard/JobDock/ActiveJobInline, админ-ретрай для requires_elevation/helper_uac_declined, баннер helper_lost с обновлением списков/перезапуском, маппинг всех helper-кодов; 19 файлов / 157 тестов, typecheck/lint/build ok | ecd21e4 |
 | 2026-12-31 | T3.3 | тосты завершения single/batch с защитой от дублей/resync, «Повторить с принятием соглашений» (package; source — пояснение), upgrade-запросы из настроек, ARP без upgrade/install, копирование лога; 20 файлов / 186 тестов, typecheck/lint/build ok | 6527458 |
-| 2026-12-31 | T3.4 (прогон 1) | реальный UI smoke через CDP: отмена через UI (118 мс, пакет не установлен), install ripgrep 2.8 с, uninstall 259 мс, тосты/история/логи ок, очистка подтверждена; НАЙДЕН дефект: устаревший installed/upgrades в живой COM-сессии (лечится перезапуском) → T3.4a | см. `docs/smoke-t3.4.md` |
+| 2026-12-31 | T3.4 (прогон 1) | реальный UI smoke через CDP: отмена через UI (118 мс, пакет не установлен), install ripgrep 2.8 с, uninstall 259 мс, тосты/история/логи ок, очистка подтверждена; НАЙДЕН дефект: устаревший installed/upgrades в живой COM-сессии (лечится перезапуском) → T3.4a | 75f0ded |
+| 2026-12-31 | T3.4a + T3.4 | фикс: ComSession read-воркера сбрасывается FIFO-командой после любой мутации; gated live-тест 272→273→272 (40 с) и повторный UI-smoke без перезапуска (автообновление Installed/Discover ~7 с после тоста, очистка подтверждена); workspace 39 сьютов ok, clippy/fmt ok; T3.4 закрыт | см. `fix(winget-fresh-reads)` |

@@ -247,11 +247,13 @@ impl ComSession {
     }
 
     /// Best-effort read-back of the installed version after a successful install/upgrade.
+    ///
+    /// The composite local catalog snapshots installed state when it is connected, so each
+    /// attempt reconnects it first; the second attempt is a retry when the first read does
+    /// not yet see the result of the mutation.
     fn lookup_installed_version(&mut self, id: &str) -> Option<String> {
-        for attempt in 0..2 {
-            if attempt == 1 {
-                self.reset_local_catalog();
-            }
+        for _ in 0..2 {
+            self.reset_local_catalog();
             let catalog = match self.ensure_local_catalog() {
                 Ok(catalog) => catalog.clone(),
                 Err(_) => continue,
