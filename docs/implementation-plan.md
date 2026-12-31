@@ -106,7 +106,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 - **Проверка:** `cargo test -p wingui-core`, clippy/fmt.
 - **Выход:** стабильный контракт, от которого зависят runtime и winget.
 
-### T1.2. Runtime: очередь, события, настройки, история + `testkit` — `[~]`
+### T1.2. Runtime: очередь, события, настройки, история + `testkit` — `[x]`
 - **Зависимости:** T1.1.
 - **Задача:** реализовать `runtime`: `ProviderRegistry`, `EventBus` (`EventEnvelope`,
   `AppEvent`, `seq`), `JobQueue` (FIFO, одна мутация, состояния job'а, `revision`,
@@ -122,7 +122,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 - **Проверка:** `cargo test -p wingui-runtime -p wingui-testkit`, clippy/fmt.
 - **Выход:** ядро работает с FakeProvider без Tauri и winget.
 
-### T1.3. Tauri backend shell + IPC — `[ ]`
+### T1.3. Tauri backend shell + IPC — `[~]`
 - **Зависимости:** T1.2.
 - **Задача:** превратить `apps/desktop/src-tauri` в Tauri 2 приложение (библиотека
   `wingui_lib` + `main.rs`), подключить `runtime` через `DesktopState`, DTO и `ApiError`
@@ -375,4 +375,5 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 | 2026-12-31 | T0.1 | `cargo check --workspace` — ok (placeholders) | fd18305 |
 | 2026-12-31 | T1.1 | `cargo test -p wingui-core` — 34 passed; clippy/fmt ok | 733724f |
 | 2026-12-31 | T0.4 | proto 29 + platform-win 14 + helper 12 tests passed; clippy/fmt ok; manifest requireAdministrator в exe; UAC-смоук manual (T4.4) | 3559e54 |
-| 2026-12-31 | T0.2 | winget COM read PoC: version/sources/search/installed/upgrades работают; live-тест ok; WinMD обязателен рядом с exe; 8 unit + live; clippy/fmt ok | см. `feat(winget-com)` |
+| 2026-12-31 | T0.2 | winget COM read PoC: version/sources/search/installed/upgrades работают; live-тест ok; WinMD обязателен рядом с exe; 8 unit + live; clippy/fmt ok | 578657f |
+| 2026-12-31 | T1.2 | runtime 23 unit + 62 integration + 2 doc; testkit 3 unit + 5 integration + 1 doc — всё ok; clippy/fmt ok | см. `feat(runtime)` |
