@@ -49,8 +49,20 @@ pub fn show_main_window(app: &AppHandle) -> Result<(), ApiError> {
 /// subscribed to `app://event` and applied `app_snapshot()`.
 #[tauri::command]
 pub async fn ui_ready(app: AppHandle) -> Result<(), ApiError> {
-    if let Some(state) = app.try_state::<DesktopState>() {
-        state.mark_ui_ready();
+    // If the user already hid the window to the tray before the frontend finished its initial
+    // sync, the window stays hidden: only an explicit user action (tray click/menu, second
+    // instance launch) brings it back. (Kept out of the doc comment so the generated
+    // `bindings.ts` stays unchanged.)
+    let dismissed = match app.try_state::<DesktopState>() {
+        Some(state) => {
+            state.mark_ui_ready();
+            state.is_window_dismissed()
+        }
+        None => false,
+    };
+    if dismissed {
+        tracing::info!("ui_ready received after the window was hidden to tray; keeping it hidden");
+        return Ok(());
     }
     show_main_window(&app)
 }

@@ -7,15 +7,22 @@
 //!   event.
 //! * [`bootstrap`] — tracing, environment resolution, `AppService` construction, Tauri `setup`
 //!   and shutdown.
+//! * [`lifecycle`] — system tray icon and menu, close-to-tray, exit confirmation and
+//!   single-instance activation.
+//! * [`notifications`] — native Windows notifications for finished jobs and batches (sent from
+//!   Rust only).
 //! * [`state`] — [`DesktopState`] managed by Tauri.
 //!
-//! See `docs/ipc.md` for the contract, initialization order and environment variables.
+//! See `docs/ipc.md` for the contract, initialization order and environment variables, and
+//! `docs/tray-notifications.md` for the tray / close-to-tray / notifications behaviour.
 
 pub mod bootstrap;
 pub mod commands;
 pub mod diagnostics;
 pub mod events;
 pub mod ipc;
+pub mod lifecycle;
+pub mod notifications;
 pub mod state;
 
 use tauri_specta::{collect_commands, collect_events, Builder, ErrorHandlingMode};
@@ -91,12 +98,23 @@ pub fn export_bindings() -> Result<(), Box<dyn std::error::Error>> {
 ///
 /// Startup order is implemented in [`bootstrap::setup`]; `RunEvent::Exit` triggers the graceful
 /// runtime shutdown (active jobs become `Interrupted(AppExit)`, history is checkpointed).
+///
+/// Plugins: `single-instance` is registered first so a second launch never reaches `setup` —
+/// it forwards its arguments to the running instance and exits, while the running instance
+/// shows/focuses the `main` window ([`lifecycle::on_second_instance`]). `notification` provides
+/// the Rust-side notification API used by [`notifications`]; the WebView gets no notification
+/// capability (capabilities remain `core:default` only).
 pub fn run() {
     bootstrap::init_tracing();
     let specta = build_specta_builder();
     let invoke_handler = specta.invoke_handler();
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            lifecycle::on_second_instance(app, args, cwd);
+        }))
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(invoke_handler)
+        .on_window_event(lifecycle::on_window_event)
         .setup(move |app| bootstrap::setup(app, &specta))
         .build(tauri::generate_context!());
     match app {
