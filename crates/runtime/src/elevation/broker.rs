@@ -155,6 +155,35 @@ impl ElevationBroker {
 
     fn set_state_locked(shared: &mut SharedState, bus: &EventBus, state: HelperState) {
         if shared.state != state {
+            match &state {
+                HelperState::Inactive => {
+                    tracing::info!(state = "inactive", "elevated helper state changed");
+                }
+                HelperState::Starting => {
+                    tracing::info!(state = "starting", "elevated helper state changed");
+                }
+                HelperState::Active {
+                    version,
+                    winget_version,
+                    pid,
+                } => {
+                    tracing::info!(
+                        state = "active",
+                        version = %version,
+                        winget_version = winget_version.as_deref().unwrap_or(""),
+                        pid = ?pid,
+                        "elevated helper state changed"
+                    );
+                }
+                HelperState::Unavailable { code, message } => {
+                    tracing::warn!(
+                        state = "unavailable",
+                        code = %code,
+                        message = %message,
+                        "elevated helper state changed"
+                    );
+                }
+            }
             shared.state = state.clone();
             bus.emit(AppEvent::HelperStateChanged(state));
         }

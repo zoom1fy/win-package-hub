@@ -14,11 +14,17 @@
 //!   falls back to `RUST_LOG`, then to `info`.
 
 use std::ffi::OsStr;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use tauri::{AppHandle, Manager};
+use tracing_appender::non_blocking::{NonBlockingBuilder, WorkerGuard};
+use tracing_appender::rolling::{RollingFileAppender, Rotation};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::EnvFilter;
 use wingui_runtime::{AppError, AppService};
 use wingui_testkit::FakeProvider;
@@ -31,6 +37,18 @@ use crate::SpectaBuilder;
 
 /// Tracing filter used when neither `WINGUI_LOG` nor `RUST_LOG` is set.
 pub const DEFAULT_LOG_FILTER: &str = "info";
+/// Bundle identifier matching `tauri.conf.json` (used for the default data directory).
+pub const APP_IDENTIFIER: &str = "com.wingui.desktop";
+/// File name prefix of the daily rolling application log (`wingui.log.YYYY-MM-DD` in UTC).
+pub const APP_LOG_FILE_PREFIX: &str = "wingui.log";
+/// Application log files (`<data_dir>/logs/wingui.log.*`) older than this many days are
+/// removed at startup.
+pub const APP_LOG_RETENTION_DAYS: u32 = 14;
+
+/// Keeps the non-blocking file appender worker alive for the whole process lifetime.
+static APP_LOG_GUARD: Mutex<Option<WorkerGuard>> = Mutex::new(None);
+/// The panic hook wraps the hook that was installed before us, at most once.
+static PANIC_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
 /// Delay before the fake provider starts a mutation (visible progress in the fake runtime).
 pub const FAKE_MUTATION_DELAY: Duration = Duration::from_millis(250);
 /// Delay between the progress steps of a fake mutation.
@@ -66,17 +84,290 @@ impl RuntimeMode {
     }
 }
 
-/// Initializes tracing from `WINGUI_LOG` / `RUST_LOG` (default `info`).
-///
-/// Never panics: if a global subscriber is already installed, the call is a no-op.
-pub fn init_tracing() {
-    let filter = EnvFilter::try_from_env("WINGUI_LOG")
+/// Application log directory (`<data_dir>/logs`); job logs live in its `jobs` subdirectory.
+pub fn app_logs_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("logs")
+}
+
+/// Resolves the data directory before a Tauri app exists: `WINGUI_DATA_DIR` when set and
+/// non-blank, otherwise `%LOCALAPPDATA%\com.wingui.desktop` (the same default Tauri's
+/// `app_local_data_dir()` yields on Windows).
+pub fn resolve_bootstrap_data_dir() -> PathBuf {
+    if let Some(value) = std::env::var_os("WINGUI_DATA_DIR") {
+        if !value.to_string_lossy().trim().is_empty() {
+            return PathBuf::from(value);
+        }
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        if !local.to_string_lossy().trim().is_empty() {
+            return PathBuf::from(local).join(APP_IDENTIFIER);
+        }
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        if !profile.to_string_lossy().trim().is_empty() {
+            return PathBuf::from(profile)
+                .join("AppData")
+                .join("Local")
+                .join(APP_IDENTIFIER);
+        }
+    }
+    std::env::temp_dir().join(APP_IDENTIFIER)
+}
+
+fn tracing_filter() -> EnvFilter {
+    EnvFilter::try_from_env("WINGUI_LOG")
         .or_else(|_| EnvFilter::try_from_default_env())
-        .unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_FILTER));
-    let _ = tracing_subscriber::fmt()
+        .unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_FILTER))
+}
+
+/// Initializes tracing from `WINGUI_LOG` / `RUST_LOG` (default `info`) and installs the
+/// panic hook.
+///
+/// Logs go to `<data_dir>/logs/wingui.log.YYYY-MM-DD` (daily rolling, UTC) through a
+/// non-blocking writer. In debug builds a console layer on stdout is kept; in release the
+/// console layer writes to stderr (which is normally detached for the Windows GUI binary).
+/// If the log directory/file cannot be created, the error is written to stderr and tracing
+/// falls back to the console layer only.
+///
+/// Never panics: if a global subscriber is already installed, the tracing setup is a no-op.
+pub fn init_tracing() {
+    install_panic_hook();
+    let log_dir = app_logs_dir(&resolve_bootstrap_data_dir());
+    init_tracing_in(&log_dir);
+}
+
+/// Same as [`init_tracing`], but with an explicit log directory (used by tests/bootstrap
+/// when the data directory is already known).
+pub(crate) fn init_tracing_in(log_dir: &Path) {
+    install_panic_hook();
+    let filter = tracing_filter();
+    let log_dir = log_dir.to_path_buf();
+    let prepared = (|| {
+        std::fs::create_dir_all(&log_dir).map_err(|error| {
+            eprintln!(
+                "wingui: cannot create log directory {}: {error}; logging to console only",
+                log_dir.display()
+            );
+            error
+        })?;
+        let appender = RollingFileAppender::builder()
+            .rotation(Rotation::DAILY)
+            .filename_prefix(APP_LOG_FILE_PREFIX)
+            .build(&log_dir)
+            .map_err(|error| {
+                eprintln!(
+                    "wingui: cannot open log file in {}: {error}; logging to console only",
+                    log_dir.display()
+                );
+                io::Error::other(error.to_string())
+            })?;
+        let (non_blocking, guard) = NonBlockingBuilder::default()
+            .lossy(false)
+            .thread_name("wingui-log")
+            .finish(appender);
+        Ok::<_, io::Error>((non_blocking, guard))
+    })();
+
+    let (non_blocking, guard) = match prepared {
+        Ok(prepared) => prepared,
+        Err(_) => {
+            init_console_only(tracing_filter());
+            return;
+        }
+    };
+    let file_layer = tracing_subscriber::fmt::layer()
+        .with_target(true)
+        .with_ansi(false)
+        .with_writer(non_blocking.clone());
+
+    #[cfg(debug_assertions)]
+    let result = {
+        let console_layer = tracing_subscriber::fmt::layer()
+            .with_target(true)
+            .with_writer(std::io::stdout);
+        tracing_subscriber::registry()
+            .with(filter)
+            .with(console_layer)
+            .with(file_layer)
+            .try_init()
+    };
+    #[cfg(not(debug_assertions))]
+    let result = {
+        let console_layer = tracing_subscriber::fmt::layer()
+            .with_target(true)
+            .with_ansi(false)
+            .with_writer(std::io::stderr);
+        tracing_subscriber::registry()
+            .with(filter)
+            .with(console_layer)
+            .with(file_layer)
+            .try_init()
+    };
+
+    match result {
+        Ok(()) => {
+            let mut slot = APP_LOG_GUARD
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *slot = Some(guard);
+        }
+        Err(_) => {
+            // A global subscriber is already installed; drop the unused worker guard.
+            drop(non_blocking);
+            drop(guard);
+        }
+    }
+}
+
+fn init_console_only(filter: EnvFilter) {
+    #[cfg(debug_assertions)]
+    let result = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_target(true)
         .try_init();
+    #[cfg(not(debug_assertions))]
+    let result = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(true)
+        .with_ansi(false)
+        .with_writer(std::io::stderr)
+        .try_init();
+    let _ = result;
+}
+
+/// Flushes and stops the non-blocking file logging worker (called on graceful exit after
+/// the final shutdown log lines were emitted). Idempotent.
+pub fn flush_app_logs() {
+    let guard = APP_LOG_GUARD
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    drop(guard);
+}
+
+/// Prunes application log files (`wingui.log*`) in `logs_dir` whose last modification time
+/// is older than `days` days. Returns the number of removed files. Non-log files and
+/// subdirectories are ignored; a missing directory counts as zero files.
+pub fn prune_old_app_logs(logs_dir: &Path, days: u32) -> io::Result<usize> {
+    let seconds = u64::from(days.max(1)) * 24 * 60 * 60;
+    let cutoff = SystemTime::now()
+        .checked_sub(Duration::from_secs(seconds))
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+    prune_old_app_logs_before(logs_dir, cutoff)
+}
+
+/// Prunes application log files last modified before `cutoff`.
+pub fn prune_old_app_logs_before(logs_dir: &Path, cutoff: SystemTime) -> io::Result<usize> {
+    let entries = match std::fs::read_dir(logs_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let mut removed = 0usize;
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let is_app_log = name == APP_LOG_FILE_PREFIX
+            || name
+                .strip_prefix(APP_LOG_FILE_PREFIX)
+                .is_some_and(|rest| rest.starts_with('.'));
+        if !is_app_log {
+            continue;
+        }
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        let modified = metadata.modified()?;
+        if modified < cutoff {
+            match std::fs::remove_file(&path) {
+                Ok(()) => removed += 1,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Ok(removed)
+}
+
+/// Installs a panic hook that logs the panic (message, location, thread, optional
+/// backtrace) through `tracing` and then delegates to the previously installed hook.
+/// Idempotent and safe to call from tests.
+pub fn install_panic_hook() {
+    if PANIC_HOOK_INSTALLED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            log_panic_info(info);
+        }));
+        previous(info);
+    }));
+}
+
+/// Extracts a printable message from a panic payload.
+pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_owned()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "non-string panic payload".to_owned()
+    }
+}
+
+fn panic_backtrace() -> Option<String> {
+    let enabled = std::env::var_os("RUST_BACKTRACE")
+        .map(|value| {
+            let value = value.to_string_lossy();
+            !value.is_empty() && value != "0"
+        })
+        .unwrap_or(false);
+    enabled.then(|| std::backtrace::Backtrace::force_capture().to_string())
+}
+
+/// Logs one panic through `tracing` without panicking inside the hook.
+pub fn log_panic_info(info: &std::panic::PanicHookInfo<'_>) {
+    let message = panic_message(info.payload());
+    let location = info.location().map(|location| {
+        format!(
+            "{}:{}:{}",
+            location.file(),
+            location.line(),
+            location.column()
+        )
+    });
+    let thread = std::thread::current().name().map(ToOwned::to_owned);
+    let backtrace = panic_backtrace();
+    record_panic(
+        &message,
+        location.as_deref(),
+        thread.as_deref(),
+        backtrace.as_deref(),
+    );
+}
+
+fn record_panic(
+    message: &str,
+    location: Option<&str>,
+    thread: Option<&str>,
+    backtrace: Option<&str>,
+) {
+    tracing::error!(
+        message = %message,
+        location = location.unwrap_or("<unknown>"),
+        thread = thread.unwrap_or("<unnamed>"),
+        backtrace = backtrace.unwrap_or(""),
+        "panic"
+    );
 }
 
 /// Resolves the runtime mode from the `WINGUI_FAKE_PROVIDER` value.
@@ -161,6 +452,23 @@ pub fn setup(
     let data_dir = resolve_data_dir(env_dir.as_deref(), &default_dir);
     let mode = resolve_runtime_mode(std::env::var("WINGUI_FAKE_PROVIDER").ok().as_deref());
 
+    // Rotate out old application log files (daily rolling files older than 14 days).
+    let log_dir = app_logs_dir(&data_dir);
+    match prune_old_app_logs(&log_dir, APP_LOG_RETENTION_DAYS) {
+        Ok(removed) if removed > 0 => tracing::info!(
+            removed,
+            retention_days = APP_LOG_RETENTION_DAYS,
+            log_dir = %log_dir.display(),
+            "pruned old application log files"
+        ),
+        Ok(_) => {}
+        Err(error) => tracing::warn!(
+            error = %error,
+            log_dir = %log_dir.display(),
+            "failed to prune old application log files"
+        ),
+    }
+
     let svc = create_service(&data_dir, mode)?;
     tracing::info!(
         runtime_mode = mode.as_str(),
@@ -230,6 +538,7 @@ pub fn shutdown_runtime(app: &AppHandle) {
     tracing::info!("application is exiting; shutting down the runtime");
     tauri::async_runtime::block_on(svc.shutdown());
     tracing::info!("runtime shutdown complete");
+    flush_app_logs();
 }
 
 #[cfg(test)]
@@ -292,8 +601,143 @@ mod tests {
 
     #[test]
     fn init_tracing_is_idempotent() {
-        init_tracing();
-        init_tracing();
+        let dir = wingui_testkit::tempdir();
+        let log_dir = app_logs_dir(dir.path());
+        install_panic_hook();
+        install_panic_hook();
+        init_tracing_in(&log_dir);
+        init_tracing_in(&log_dir);
+        tracing::info!("bootstrap tracing test line");
+        flush_app_logs();
+        let log_file = std::fs::read_dir(&log_dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(APP_LOG_FILE_PREFIX))
+            })
+            .expect("daily rolling application log file must be created");
+        let content = std::fs::read_to_string(log_file).unwrap();
+        assert!(
+            content.contains("bootstrap tracing test line"),
+            "log content: {content}"
+        );
+    }
+
+    #[test]
+    fn prune_old_app_logs_removes_only_old_app_log_files() {
+        let dir = wingui_testkit::tempdir();
+        let logs = app_logs_dir(dir.path());
+        std::fs::create_dir_all(logs.join("jobs")).unwrap();
+        let old = logs.join("wingui.log.2026-01-01");
+        let fresh = logs.join("wingui.log.2026-12-30");
+        let other = logs.join("notes.txt");
+        std::fs::write(&old, "old").unwrap();
+        std::fs::write(&fresh, "fresh").unwrap();
+        std::fs::write(&other, "keep").unwrap();
+        let old_time = SystemTime::now() - Duration::from_secs(30 * 24 * 60 * 60);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(old_time)
+            .unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&other)
+            .unwrap()
+            .set_modified(old_time)
+            .unwrap();
+
+        let removed = prune_old_app_logs(&logs, APP_LOG_RETENTION_DAYS).unwrap();
+        assert_eq!(removed, 1);
+        assert!(!old.exists());
+        assert!(fresh.exists());
+        assert!(other.exists(), "non-log files must be ignored");
+        assert!(logs.join("jobs").is_dir(), "subdirectories must be ignored");
+        assert_eq!(
+            prune_old_app_logs(&logs, APP_LOG_RETENTION_DAYS).unwrap(),
+            0
+        );
+        assert_eq!(
+            prune_old_app_logs(&dir.path().join("missing"), 14).unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn panic_message_extracts_payloads() {
+        assert_eq!(panic_message(&"static message"), "static message");
+        assert_eq!(
+            panic_message(&String::from("owned message")),
+            "owned message"
+        );
+        assert_eq!(panic_message(&42_u32), "non-string panic payload");
+    }
+
+    #[derive(Clone, Default)]
+    struct CaptureWriter(Arc<Mutex<Vec<u8>>>);
+
+    struct CaptureGuard(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for CaptureGuard {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CaptureWriter {
+        type Writer = CaptureGuard;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            CaptureGuard(Arc::clone(&self.0))
+        }
+    }
+
+    #[test]
+    fn panic_hook_logs_and_delegates_without_aborting() {
+        install_panic_hook();
+        let result = std::panic::catch_unwind(|| panic!("expected test panic"));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn record_panic_logs_all_fields_without_panicking() {
+        let capture = CaptureWriter::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(capture.clone())
+            .with_max_level(tracing::Level::ERROR)
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            record_panic(
+                "boom",
+                Some("src/main.rs:10:5"),
+                Some("main"),
+                Some("backtrace-line"),
+            );
+        });
+        let bytes = capture
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains("panic"), "{text}");
+        assert!(text.contains("boom"), "{text}");
+        assert!(text.contains("src/main.rs:10:5"), "{text}");
+        assert!(text.contains("main"), "{text}");
+        assert!(text.contains("backtrace-line"), "{text}");
     }
 
     #[test]

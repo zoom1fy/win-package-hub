@@ -105,7 +105,7 @@ pub use jobs::{
 pub use logs::{JobLogHandle, LogStore};
 pub use query::{QueryConfig, QueryService, DEFAULT_REFRESH_DEBOUNCE, DEFAULT_STALE_AFTER};
 pub use registry::ProviderRegistry;
-pub use service::{AppConfig, AppService, AppServiceBuilder, AppSnapshot};
+pub use service::{AppConfig, AppService, AppServiceBuilder, AppSnapshot, PruneOutcome};
 pub use settings::{
     AdvancedSettings, HistorySettings, InstallSettings, Language, LogLevel, Settings,
     SettingsStore, Theme, UiSettings, MAX_HISTORY_ENTRIES, MAX_RETENTION_DAYS, MIN_HISTORY_ENTRIES,

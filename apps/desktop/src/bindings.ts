@@ -56,6 +56,14 @@ export const commands = {
 	listHistory: (query: HistoryQueryDto, options?: InvokeOptions) => typedError<HistoryPageDto, ApiError>(__TAURI_INVOKE("list_history", { query }, options)),
 	/** Returns the job log by id, optionally limited to the last `tail_bytes` bytes. */
 	getJobLog: (jobId: string, tailBytes: number | null, options?: InvokeOptions) => typedError<string, ApiError>(__TAURI_INVOKE("get_job_log", { jobId, tailBytes }, options)),
+	/** Returns the diagnostics snapshot (structured fields + human-readable `text`). */
+	getDiagnostics: (options?: InvokeOptions) => typedError<DiagnosticsDto, ApiError>(__TAURI_INVOKE("get_diagnostics", undefined, options)),
+	/** Exports diagnostics to a user-chosen file via a native save dialog opened in Rust. */
+	exportDiagnostics: (options?: InvokeOptions) => typedError<ExportDiagnosticsResultDto, ApiError>(__TAURI_INVOKE("export_diagnostics", undefined, options)),
+	/** Opens the application logs folder (`<data_dir>/logs`) in Explorer. */
+	openLogsFolder: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("open_logs_folder", undefined, options)),
+	/** Reports a frontend error (React error boundary). Fields are truncated to 16 KiB. */
+	reportFrontendError: (payload: FrontendErrorDto, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("report_frontend_error", { payload }, options)),
 };
 
 /** Events */
@@ -274,6 +282,77 @@ export type DataScopeDto =
 "history";
 
 /**
+ *  Complete diagnostics snapshot returned by `get_diagnostics` and exported to a file by
+ *  `export_diagnostics`.
+ * 
+ *  Contains no secrets: application settings carry no credentials, provider entries only
+ *  expose ids/status/capabilities, recent failures carry provider error codes/messages, and
+ *  the application log tail is truncated (~16 KiB / 200 lines) and has obvious
+ *  token/password/secret assignments masked. Collection errors never fail the command; they
+ *  are listed in `warnings` alongside whatever partial data was gathered.
+ */
+export type DiagnosticsDto = {
+	/**  Report generation time (RFC 3339 UTC). */
+	generated_at: string,
+	/**  Application version (`CARGO_PKG_VERSION` of the desktop binary). */
+	app_version: string,
+	/**  Operating system description (for example `Windows 11 (build 10.0.26100)`). */
+	os: string,
+	/**  Active provider mode (`winget`, `fake`, `no-providers`). */
+	runtime_mode: string,
+	/**  Data directory (`WINGUI_DATA_DIR` or `%LOCALAPPDATA%\com.wingui.desktop`). */
+	data_dir: string,
+	/**  Application log directory (`<data_dir>/logs`). */
+	log_dir: string,
+	/**  Job log directory (`<data_dir>/logs/jobs`). */
+	job_log_dir: string,
+	/**  Application log files currently present (full paths, newest first). */
+	log_files: string[],
+	/**  History database schema version (`PRAGMA user_version`), if readable. */
+	db_schema_version?: number | null,
+	/**  Current application settings (no secrets). */
+	settings: SettingsDto,
+	/**  Registered providers with cached status and capabilities. */
+	providers: ProviderSnapshotDto[],
+	/**  Current elevated helper state. */
+	helper_state: HelperStateDto,
+	/**  Warning captured when a corrupt settings file was reset at load time. */
+	settings_load_warning?: string | null,
+	/**  Number of active jobs at collection time. */
+	active_jobs: number,
+	/**  Up to 20 most recent failed/interrupted jobs (newest first). */
+	recent_failures: DiagnosticsFailureDto[],
+	/**  Partial collection problems; diagnostic data is still returned when non-empty. */
+	warnings: string[],
+	/**  Tail of the newest application log file (~16 KiB / 200 lines, masked). */
+	app_log_tail: string,
+	/**  Human-readable UTF-8 report (the text copied to clipboard/exported to a file). */
+	text: string,
+};
+
+/**  One recent failed/interrupted job summarized for diagnostics. */
+export type DiagnosticsFailureDto = {
+	/**  Job id (UUID string). */
+	id: string,
+	/**  Operation kind. */
+	action: JobActionDto,
+	/**  Provider that executed (or was asked to execute) the job. */
+	provider: string,
+	/**  Package the job operates on, when known. */
+	target?: PackageRefDto | null,
+	/**  Terminal state (`failed` or `interrupted`). */
+	state: JobStateDto,
+	/**  Stable machine-readable error code, when present. */
+	error_code?: string | null,
+	/**  Human-readable diagnostic message, when present. */
+	error_message?: string | null,
+	/**  When the job was submitted (RFC 3339 UTC). */
+	created_at: string,
+	/**  When the job reached its terminal state (RFC 3339 UTC). */
+	finished_at?: string | null,
+};
+
+/**
  *  Sequenced event envelope delivered as the payload of the `app://event` Tauri event.
  * 
  *  `seq` is a single global counter starting at `1`; it never resets while the process lives.
@@ -291,6 +370,32 @@ export type ExecutionLaneDto =
 "local" | 
 /**  Routed through the elevated helper (reserved for T4). */
 "elevated";
+
+/**  Result of `export_diagnostics`. */
+export type ExportDiagnosticsResultDto = {
+	/**  `false` when the user cancelled the native save dialog. */
+	saved: boolean,
+	/**  Path chosen by the user in the native save dialog (only when `saved`). */
+	path?: string | null,
+	/**  Number of UTF-8 bytes written to the file (`0` when cancelled). */
+	bytes: number,
+};
+
+/**
+ *  Payload of `report_frontend_error` (React error boundary / uncaught UI errors).
+ * 
+ *  Every text field is truncated to 16 KiB on the Rust side before logging.
+ */
+export type FrontendErrorDto = {
+	/**  Error message. */
+	message: string,
+	/**  JavaScript stack trace, when available. */
+	stack?: string | null,
+	/**  React component stack, when available. */
+	component_stack?: string | null,
+	/**  Route/path where the error happened, when available. */
+	route?: string | null,
+};
 
 /**
  *  State of the elevated helper connection (mirrors `wingui_runtime::HelperState`).

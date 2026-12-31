@@ -13,6 +13,7 @@
 
 pub mod bootstrap;
 pub mod commands;
+pub mod diagnostics;
 pub mod events;
 pub mod ipc;
 pub mod state;
@@ -61,6 +62,10 @@ pub fn build_specta_builder() -> SpectaBuilder {
             commands::get_batch,
             commands::list_history,
             commands::get_job_log,
+            commands::get_diagnostics,
+            commands::export_diagnostics,
+            commands::open_logs_folder,
+            commands::report_frontend_error,
         ])
         .events(collect_events![ipc::EventEnvelopeDto])
         .error_handling(ErrorHandlingMode::Result)
@@ -101,9 +106,13 @@ pub fn run() {
                     bootstrap::shutdown_runtime(app_handle);
                 }
             });
+            // Ensure buffered file log lines are flushed even if `RunEvent::Exit` was not
+            // delivered (for example when the event loop exits early).
+            bootstrap::flush_app_logs();
         }
         Err(error) => {
             tracing::error!(%error, "failed to build the wingui desktop shell");
+            bootstrap::flush_app_logs();
             std::process::exit(1);
         }
     }
@@ -147,6 +156,10 @@ mod tests {
             "get_batch",
             "list_history",
             "get_job_log",
+            "get_diagnostics",
+            "export_diagnostics",
+            "open_logs_folder",
+            "report_frontend_error",
         ] {
             assert!(
                 bindings.contains(command),

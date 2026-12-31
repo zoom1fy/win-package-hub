@@ -115,6 +115,10 @@ accessor'ов — `camelCase`, IPC-имена — `snake_case` (Tauri сам п�
 | `get_batch` → `getBatch(batchId)` | `batchId: string` (UUID) | `BatchSnapshotDto` |
 | `list_history` → `listHistory(query)` | `query: HistoryQueryDto` (`{}` = defaults) | `HistoryPageDto` |
 | `get_job_log` → `getJobLog(jobId, tailBytes)` | `jobId: string`, `tailBytes: number \| null` | `string` |
+| `get_diagnostics` → `getDiagnostics()` | — | `DiagnosticsDto` (структурированные поля + `text`) |
+| `export_diagnostics` → `exportDiagnostics()` | — | `ExportDiagnosticsResultDto` (`saved`, `path?`, `bytes`) |
+| `open_logs_folder` → `openLogsFolder()` | — | `null` |
+| `report_frontend_error` → `reportFrontendError(payload)` | `payload: FrontendErrorDto` | `null` |
 
 Примечания:
 
@@ -146,7 +150,26 @@ accessor'ов — `camelCase`, IPC-имена — `snake_case` (Tauri сам п�
   новые сначала.
 - `updateSettings` принимает **полный** `SettingsDto` (включая `schema_version: 1`; удобно
   взять текущий из `getSettings()`/`appSnapshot().settings` и изменить нужные поля).
-  Ошибка валидации → `invalid_request`, настройки не меняются.
+  Ошибка валидации → `invalid_request`, настройки не меняются. Если изменились
+  `history`-поля, retention сразу применяется к истории/логам (`prune_history_now`), ошибки
+  prune логируются как `warn` и не отменяют сохранение настроек.
+- `getDiagnostics`: собирает отчёт best-effort (никогда не падает; проблемы сбора попадают в
+  `warnings`): версия приложения, ОС (Windows build), `data_dir`, `log_dir`/`job_log_dir`,
+  список файлов `logs/wingui.log.*`, версия схемы БД, настройки, провайдеры (id/status/
+  capabilities), `helper_state`, `settings_load_warning`, число активных job'ов, до 20
+  последних `failed`/`interrupted` job'ов, хвост приложения-лога (~16 КБ / 200 строк) и
+  готовый UTF-8 текст отчёта в `text`.
+- `exportDiagnostics`: собирает диагностику, открывает нативный диалог сохранения **в Rust**
+  (`rfd::FileDialog`, фильтр `*.txt`, имя `wingui-diagnostics.txt`) и пишет `text` в UTF-8.
+  Отмена диалога → `{ saved: false, path: null, bytes: 0 }`; путь никогда не приходит из
+  WebView. Ошибка записи → `ApiError { code: "io_error" }`.
+- `openLogsFolder`: открывает `<data_dir>/logs` в Проводнике (`explorer.exe <path>`,
+  аргумент формируется только из `DesktopState.data_dir`); ошибки → `io_error`.
+- `reportFrontendError`: payload `{ message, stack?, component_stack?, route? }`; каждое поле
+  обрезается до 16 КБ (UTF-8-safe), затем пишется `tracing::error!(kind = "frontend", route,
+  message, stack, component_stack, "frontend error reported")`; всегда `null` (ok).
+  `ErrorBoundary` вызывает его fire-and-forget (`.catch(() => {})`), чтобы fallback-экран не
+  ломался вне Tauri.
 
 ### Формы запросов
 
@@ -210,6 +233,16 @@ accessor'ов — `camelCase`, IPC-имена — `snake_case` (Tauri сам п�
 - `HistoryPageDto { items: JobSnapshotDto[], total: number }`.
 - `SettingsDto { schema_version, install, ui, history, advanced }` — поля 1:1 с
   `wingui_runtime::Settings`.
+- `DiagnosticsDto`: `generated_at`, `app_version`, `os`, `runtime_mode`, `data_dir`,
+  `log_dir`, `job_log_dir`, `log_files: string[]`, `db_schema_version?`, `settings`,
+  `providers: ProviderSnapshotDto[]`, `helper_state`, `settings_load_warning?`,
+  `active_jobs: number`, `recent_failures: DiagnosticsFailureDto[]`, `warnings: string[]`,
+  `app_log_tail: string`, `text: string`.
+  `DiagnosticsFailureDto { id, action, provider, target?, state, error_code?, error_message?,
+  created_at, finished_at? }`.
+- `ExportDiagnosticsResultDto { saved: boolean; path?: string | null; bytes: number }`.
+- `FrontendErrorDto { message: string; stack?: string | null; component_stack?: string | null;
+  route?: string | null }`.
 - ID (`JobId`/`BatchId`) — строки UUID; `provider` — строка (`"fake"` в текущем режиме);
   версии — непрозрачные строки; временные метки — RFC 3339 UTC (`...Z`).
 - `Option`-поля в JSON всегда присутствуют как `null` (или отсутствуют во входных DTO, где
@@ -360,10 +393,27 @@ retryable, details? }`), а не в `ApiError` (`helper_stop`/`helper_restart` �
 | `WINGUI_DATA_DIR` | путь | переопределяет каталог данных (иначе `%LOCALAPPDATA%\com.wingui.desktop` — `app_local_data_dir()`) |
 | `WINGUI_LOG` | строка фильтра tracing (напр. `info`, `debug`, `wingui_desktop_lib=trace`) | если не задана — `RUST_LOG`, иначе `info` |
 
-В каталоге данных runtime хранит `settings.json`, `jobs.sqlite3` (SQLite WAL) и `logs/jobs/`.
+В каталоге данных runtime хранит `settings.json`, `jobs.sqlite3` (SQLite WAL) и `logs/jobs/`
+(логи job'ов: `logs/jobs/<job_id>.log`). Логи приложения лежат рядом:
+`logs/wingui.log.YYYY-MM-DD` (daily rolling UTC, `tracing-appender`, non-blocking writer;
+в debug дополнительно stdout, в release — stderr). Каталог создаётся при старте; при ошибке
+создания/открытия пишется предупреждение в stderr и tracing остаётся только консольным.
+Файлы `wingui.log*` старше 14 дней удаляются при старте (`prune_old_app_logs`).
 
 При старте в лог пишется `tracing::info!` с `runtime_mode = "winget" | "fake"` (или
-`"no-providers"` для тестового `RuntimeMode::NoProviders`) и `data_dir`.
+`"no-providers"` для тестового `RuntimeMode::NoProviders`) и `data_dir`. В tracing также
+логируются смена статуса провайдера, старт/финиш job'ов (`job_id`, `provider`, `action`,
+`state`, `error_code`, `hresult`), изменения состояния helper'а, применение retention/prune,
+shutdown и паники (panic hook: message, location, thread, backtrace при `RUST_BACKTRACE`;
+предыдущий hook вызывается после записи).
+
+Retention (`Settings.history`): при `AppService::start()` после recovery и при изменении
+настроек через `update_settings` (а также вручную `AppService::prune_history_now()`)
+удаляются только **терминальные** записи истории старше `retention_days` или сверх
+`max_entries` и только логи удаляемых/старых терминальных job'ов (
+`log_retention_days`). Активные/незавершённые job'ы и их логи не удаляются никогда; ошибки
+prune логируются `tracing::warn!` и не роняют старт/сохранение настроек. `get_job_log` для
+удалённого job'а возвращает `""`.
 
 ### Режим реального winget (по умолчанию)
 

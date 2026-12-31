@@ -794,6 +794,100 @@ fn prune_removes_old_rows_and_enforces_max_entries() {
 }
 
 #[test]
+fn prune_never_deletes_active_rows_and_enforces_limit_on_terminal_rows() {
+    let dir = tempdir();
+    let (store, _) = open(&dir);
+    let now = Utc::now();
+
+    // Old terminal row (40 days ago), old active rows (40 days ago) and fresh terminal row.
+    let old_terminal = record(
+        "fake",
+        "Old.Terminal",
+        JobAction::Install,
+        JobState::Succeeded,
+        now - chrono::Duration::days(40),
+    );
+    let old_running = record(
+        "fake",
+        "Old.Running",
+        JobAction::Install,
+        JobState::Running,
+        now - chrono::Duration::days(40),
+    );
+    let old_queued = record(
+        "fake",
+        "Old.Queued",
+        JobAction::Install,
+        JobState::Queued,
+        now - chrono::Duration::days(40) + chrono::Duration::seconds(1),
+    );
+    let old_waiting = record(
+        "fake",
+        "Old.Waiting",
+        JobAction::Install,
+        JobState::WaitingForElevation,
+        now - chrono::Duration::days(40) + chrono::Duration::seconds(2),
+    );
+    let old_cancelling = record(
+        "fake",
+        "Old.Cancelling",
+        JobAction::Install,
+        JobState::Cancelling,
+        now - chrono::Duration::days(40) + chrono::Duration::seconds(3),
+    );
+    let fresh_older = record(
+        "fake",
+        "Fresh.Older",
+        JobAction::Install,
+        JobState::Failed,
+        now - chrono::Duration::seconds(20),
+    );
+    let fresh_newer = record(
+        "fake",
+        "Fresh.Newer",
+        JobAction::Install,
+        JobState::Failed,
+        now - chrono::Duration::seconds(10),
+    );
+    for job in [
+        &old_terminal,
+        &old_running,
+        &old_queued,
+        &old_waiting,
+        &old_cancelling,
+        &fresh_older,
+        &fresh_newer,
+    ] {
+        store.insert_job(job).unwrap();
+    }
+
+    // Age retention deletes only the old terminal row; active rows survive.
+    assert_eq!(store.prune(30, 1_000).unwrap(), 1);
+    let ids: Vec<JobId> = store
+        .list_history(&HistoryQuery::default())
+        .unwrap()
+        .items
+        .iter()
+        .map(|snapshot| snapshot.id)
+        .collect();
+    assert!(!ids.contains(&old_terminal.snapshot.id));
+    for active in [&old_running, &old_queued, &old_waiting, &old_cancelling] {
+        assert!(ids.contains(&active.snapshot.id), "active row was pruned");
+    }
+
+    // Max-entries enforcement keeps the newest 1 terminal row and never touches active rows.
+    assert_eq!(store.prune(3_650, 1).unwrap(), 1);
+    let remaining = store.list_history(&HistoryQuery::default()).unwrap();
+    let ids: Vec<JobId> = remaining.items.iter().map(|snapshot| snapshot.id).collect();
+    assert!(ids.contains(&fresh_newer.snapshot.id));
+    assert!(!ids.contains(&fresh_older.snapshot.id));
+    for active in [&old_running, &old_queued, &old_waiting, &old_cancelling] {
+        assert!(ids.contains(&active.snapshot.id), "active row was pruned");
+    }
+    assert_eq!(remaining.total, 5);
+}
+
+#[test]
 fn batch_snapshot_types_are_serializable_for_future_persistence() {
     // Guards that batch types stay serde-compatible (used by AppEvent and future tables).
     let snapshot = BatchSnapshot {

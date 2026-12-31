@@ -1644,6 +1644,123 @@ impl From<HistoryPage> for HistoryPageDto {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Diagnostics and frontend error reporting
+// ---------------------------------------------------------------------------------------------
+
+/// One recent failed/interrupted job summarized for diagnostics.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct DiagnosticsFailureDto {
+    /// Job id (UUID string).
+    pub id: String,
+    /// Operation kind.
+    pub action: JobActionDto,
+    /// Provider that executed (or was asked to execute) the job.
+    pub provider: String,
+    /// Package the job operates on, when known.
+    pub target: Option<PackageRefDto>,
+    /// Terminal state (`failed` or `interrupted`).
+    pub state: JobStateDto,
+    /// Stable machine-readable error code, when present.
+    pub error_code: Option<String>,
+    /// Human-readable diagnostic message, when present.
+    pub error_message: Option<String>,
+    /// When the job was submitted (RFC 3339 UTC).
+    pub created_at: DateTime<Utc>,
+    /// When the job reached its terminal state (RFC 3339 UTC).
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+impl From<&JobSnapshot> for DiagnosticsFailureDto {
+    fn from(snapshot: &JobSnapshot) -> Self {
+        Self {
+            id: snapshot.id.to_string(),
+            action: snapshot.action.into(),
+            provider: snapshot.provider.to_string(),
+            target: snapshot.target.clone().map(Into::into),
+            state: snapshot.state.clone().into(),
+            error_code: snapshot.error.as_ref().map(|error| error.code.clone()),
+            error_message: snapshot.error.as_ref().map(|error| error.message.clone()),
+            created_at: snapshot.created_at,
+            finished_at: snapshot.finished_at,
+        }
+    }
+}
+
+/// Complete diagnostics snapshot returned by `get_diagnostics` and exported to a file by
+/// `export_diagnostics`.
+///
+/// Contains no secrets: application settings carry no credentials, provider entries only
+/// expose ids/status/capabilities, recent failures carry provider error codes/messages, and
+/// the application log tail is truncated (~16 KiB / 200 lines) and has obvious
+/// token/password/secret assignments masked. Collection errors never fail the command; they
+/// are listed in `warnings` alongside whatever partial data was gathered.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct DiagnosticsDto {
+    /// Report generation time (RFC 3339 UTC).
+    pub generated_at: String,
+    /// Application version (`CARGO_PKG_VERSION` of the desktop binary).
+    pub app_version: String,
+    /// Operating system description (for example `Windows 11 (build 10.0.26100)`).
+    pub os: String,
+    /// Active provider mode (`winget`, `fake`, `no-providers`).
+    pub runtime_mode: String,
+    /// Data directory (`WINGUI_DATA_DIR` or `%LOCALAPPDATA%\com.wingui.desktop`).
+    pub data_dir: String,
+    /// Application log directory (`<data_dir>/logs`).
+    pub log_dir: String,
+    /// Job log directory (`<data_dir>/logs/jobs`).
+    pub job_log_dir: String,
+    /// Application log files currently present (full paths, newest first).
+    pub log_files: Vec<String>,
+    /// History database schema version (`PRAGMA user_version`), if readable.
+    pub db_schema_version: Option<u32>,
+    /// Current application settings (no secrets).
+    pub settings: SettingsDto,
+    /// Registered providers with cached status and capabilities.
+    pub providers: Vec<ProviderSnapshotDto>,
+    /// Current elevated helper state.
+    pub helper_state: HelperStateDto,
+    /// Warning captured when a corrupt settings file was reset at load time.
+    pub settings_load_warning: Option<String>,
+    /// Number of active jobs at collection time.
+    pub active_jobs: usize,
+    /// Up to 20 most recent failed/interrupted jobs (newest first).
+    pub recent_failures: Vec<DiagnosticsFailureDto>,
+    /// Partial collection problems; diagnostic data is still returned when non-empty.
+    pub warnings: Vec<String>,
+    /// Tail of the newest application log file (~16 KiB / 200 lines, masked).
+    pub app_log_tail: String,
+    /// Human-readable UTF-8 report (the text copied to clipboard/exported to a file).
+    pub text: String,
+}
+
+/// Result of `export_diagnostics`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ExportDiagnosticsResultDto {
+    /// `false` when the user cancelled the native save dialog.
+    pub saved: bool,
+    /// Path chosen by the user in the native save dialog (only when `saved`).
+    pub path: Option<String>,
+    /// Number of UTF-8 bytes written to the file (`0` when cancelled).
+    pub bytes: usize,
+}
+
+/// Payload of `report_frontend_error` (React error boundary / uncaught UI errors).
+///
+/// Every text field is truncated to 16 KiB on the Rust side before logging.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FrontendErrorDto {
+    /// Error message.
+    pub message: String,
+    /// JavaScript stack trace, when available.
+    pub stack: Option<String>,
+    /// React component stack, when available.
+    pub component_stack: Option<String>,
+    /// Route/path where the error happened, when available.
+    pub route: Option<String>,
+}
+
+// ---------------------------------------------------------------------------------------------
 // Snapshots and events
 // ---------------------------------------------------------------------------------------------
 
