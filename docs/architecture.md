@@ -178,6 +178,22 @@ JobSnapshot { id, batch_id, provider, action, target, title, state, progress, ex
   не ретраится автоматически, UI предлагает «Повторить от имени администратора».
 - `revision` растёт на каждом изменении; события несут полный snapshot; фронт применяет
   только более новую ревизию.
+- Маршрутизация T4.2: `install`/`uninstall`/`upgrade` со `scope = Machine` получают
+  `execution = Elevated` и идут через `ElevationBroker` (не через локальный провайдер);
+  `User`/`Any` — `Local`. Elevated job: `Queued → WaitingForElevation` (запуск helper/UAC,
+  подключение, handshake, ожидание `Accepted`) `→ Running` (по `Accepted`) `→ Succeeded /
+  Failed / Cancelled`; отмена в `WaitingForElevation` переводит в `Cancelling` и отменяет
+  запуск/подключение (поздний helper завершается). Обрыв соединения с helper'ом во время
+  job'а → `Interrupted { HelperLost }` + refresh installed/upgrades (установка могла частично
+  пройти). Один helper на серию job'ов (соединение переиспользуется после успеха/отмены/
+  терминальной ошибки helper'а); `Ping` каждые 10 с во время job'а; после `HelperLost`,
+  `busy`, protocol/timeout или `helper_stop`/`helper_restart` следующий elevated job
+  запускает helper заново (UAC). Ошибки запуска/handshake → `helper_uac_declined`,
+  `helper_not_found`, `helper_connect_timeout`, `helper_version_mismatch`,
+  `helper_protocol_error`, ...; терминальные ошибки helper'а сохраняют свои коды/детали.
+  `AppSnapshot` содержит `helper_state` (`inactive | starting | active | unavailable`),
+  его изменения эмитятся как `HelperStateChanged`; команды `helper_stop`/`helper_restart`
+  возвращают `HelperStateDto` (`conflict`, пока elevated job активен).
 
 ### 6.3. События
 
@@ -194,7 +210,9 @@ AppEvent { JobUpdated(JobSnapshot), BatchUpdated(BatchSnapshot), DataChanged { s
 `DataChanged(History)` эмитится после создания/обновления записей истории в SQLite
 (submit — по одному на job/батч, терминальный статус, shutdown, recovery при старте) и
 никогда — при отклонённых запросах, ошибках записи или `ResyncRequired`; runtime историю
-в ответ не перезапрашивает.
+в ответ не перезапрашивает. `HelperStateChanged` эмитится на каждом изменении
+`helper_state` (`Starting`, `Active`, `Unavailable`, `Inactive`), `helper_state` входит в
+`AppSnapshot`.
 
 ### 6.4. Запросы и кэш
 
@@ -223,6 +241,14 @@ handshake `Hello/HelloAck { protocol, app_version, nonce, helper_version, winget
 Безопасность: helper в `%ProgramFiles%\wingui\`, подписан, манифест
 `requireAdministrator`; pipe DACL для текущего пользователя/администраторов;
 `ImpersonateNamedPipeClient` + проверка SID/подписанного PID `wingui.exe`; nonce обязателен.
+Реализация T4.2: брокер в `wingui-runtime` (`elevation/`) определяет `HelperState` и
+`HelperTransport` (production — `PipeHelperTransport` поверх `platform-win`: путь
+`WINGUI_HELPER_PATH` или `wingui-helper.exe` рядом с exe, pipe `wingui-helper-<pid>-<hex>`,
+nonce, `--client-sid`, `launch_elevated` в `spawn_blocking`, подключение с дедлайном);
+handshake проверяет protocol и точное совпадение версии; отмена во время запуска
+терминирует поздно подключившийся helper; `AppService::shutdown` после остановки очереди
+шлёт `Shutdown`/terminate helper'у. В тестах транспорт подменяется фейком (без UAC).
+
 При UAC с другим администратором SID отличается — клиент всегда передаёт `PackageRef`
 с явным `source`. Детали проверяются в PoC.
 

@@ -1,11 +1,13 @@
-// Session store: providers (status + capabilities), settings, event sequence cursor
-// and bootstrap/resync flags. Hydrated from `AppSnapshotDto` and kept up to date from
-// `app://event` envelopes (provider_status_changed / settings_changed).
+// Session store: providers (status + capabilities), settings, elevated helper state, event
+// sequence cursor and bootstrap/resync flags. Hydrated from `AppSnapshotDto` and kept up to
+// date from `app://event` envelopes (provider_status_changed / helper_state_changed /
+// settings_changed).
 
 import { create } from "zustand";
 import type {
   ApiError,
   AppSnapshotDto,
+  HelperStateDto,
   ProviderSnapshotDto,
   ProviderStatusDto,
   SettingsDto,
@@ -14,6 +16,8 @@ import type {
 export interface SessionState {
   providers: ProviderSnapshotDto[];
   settings: SettingsDto | null;
+  /** Elevated helper connection state (hydrated from snapshot, updated by events). */
+  helperState: HelperStateDto;
   /** Last applied global event sequence number. */
   lastSeq: number;
   bootstrapped: boolean;
@@ -29,6 +33,8 @@ export interface SessionState {
    * and the caller should refresh the snapshot instead.
    */
   setProviderStatus: (status: ProviderStatusDto) => boolean;
+  /** Applies a `helper_state_changed` event (no query invalidation). */
+  setHelperState: (state: HelperStateDto) => void;
   applySettings: (settings: SettingsDto) => void;
   setLastSeq: (seq: number) => void;
   setResyncing: (resyncing: boolean) => void;
@@ -40,6 +46,7 @@ export interface SessionState {
 const DATA_DEFAULTS = {
   providers: [] as ProviderSnapshotDto[],
   settings: null as SettingsDto | null,
+  helperState: { state: "inactive" } as HelperStateDto,
   lastSeq: 0,
   bootstrapped: false,
   resyncing: false,
@@ -53,6 +60,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     set({
       providers: snapshot.providers,
       settings: snapshot.settings,
+      helperState: snapshot.helper_state,
       lastSeq: snapshot.seq,
       bootstrapped: true,
       bootstrapError: null,
@@ -79,6 +87,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
     return true;
   },
+
+  setHelperState: (helperState) => set({ helperState }),
 
   applySettings: (settings) => set({ settings }),
 

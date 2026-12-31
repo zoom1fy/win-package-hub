@@ -70,7 +70,12 @@ async fn pump_emits_resync_required_when_receiver_lags() {
 #[tokio::test]
 async fn pump_forwards_service_lifecycle_events_as_dtos() {
     let dir = wingui_testkit::tempdir();
-    let fake = Arc::new(FakeProvider::demo());
+    let fake = FakeProvider::demo();
+    // Keep Firefox on the local provider lane (unknown scope -> Any): machine-scope
+    // candidates are routed to the elevated helper, which this desktop test does not fake.
+    fake.mark_not_installed("Mozilla.Firefox");
+    fake.mark_installed("Mozilla.Firefox", "133.0");
+    let fake = Arc::new(fake);
     let svc = AppService::builder(dir.path())
         .with_provider(fake.clone())
         .with_progress_interval(Duration::from_millis(5))

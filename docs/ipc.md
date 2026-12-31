@@ -34,9 +34,15 @@ type AppEventDto =
   | { type: "batch_updated"; data: BatchSnapshotDto }
   | { type: "data_changed"; data: { scope: DataScopeDto } }
   | { type: "provider_status_changed"; data: ProviderStatusDto }
+  | { type: "helper_state_changed"; data: HelperStateDto }
   | { type: "settings_changed"; data: SettingsDto }
   | { type: "resync_required" };   // unit-вариант, без поля data
 ```
+
+- `helper_state_changed` (T4.2) эмитится на каждом изменении состояния helper-соединения
+  (`starting` → `active` / `unavailable`, `stop`/`restart`/idle-exit → `inactive`) и несёт
+  полный `HelperStateDto` (см. §3). Фронт обновляет только `session.helperState` и курсор
+  `seq`; инвалидация запросов и перезапрос snapshot не нужны (T4.3 добавит UI-индикаторы).
 
 - `DataScopeDto`: `"installed" | "upgrades" | "sources" | "providers" | "history"`.
   `data_changed` — сигнал инвалидации кэша соответствующего датасета (TanStack Query).
@@ -69,15 +75,16 @@ const unlisten = await events.appEvent.listen((e) => {
 
 1. `await events.appEvent.listen(handler)` — подписаться **до** первого запроса snapshot.
 2. `const snap = unwrap(await commands.appSnapshot())` — получить `AppSnapshotDto`:
-   `{ seq, providers, active_jobs, batches, settings }`.
+   `{ seq, providers, active_jobs, batches, helper_state, settings }`.
 3. Применить snapshot как базовое состояние; **отбрасывать события с `seq <= snap.seq`**
    (запомнить `lastSeq = snap.seq`, применять только `seq > lastSeq`).
 4. `await commands.uiReady()` — показать и сфокусировать скрытое окно `main`.
    Если фронт не вызвал `ui_ready` за 3 с (ошибка загрузки/скрипта), бэкенд сам покажет окно
    (fallback-таймер), чтобы приложение не осталось невидимым.
 5. На `resync_required`: снова `app_snapshot()`, заменить состояние jobs/batches/settings/
-   providers, `lastSeq = snap.seq`, инвалидировать все query-кэши (данные каталога могли
-   измениться, пока события терялись). События с `seq <= snap.seq`, пришедшие после, отбросить.
+   providers/helper_state, `lastSeq = snap.seq`, инвалидировать все query-кэши (данные каталога
+   могли измениться, пока события терялись). События с `seq <= snap.seq`, пришедшие после,
+   отбросить.
 
 ## 3. Команды
 
@@ -96,6 +103,8 @@ accessor'ов — `camelCase`, IPC-имена — `snake_case` (Tauri сам п�
 | `list_installed` → `listInstalled(req)` | `req: ListInstalledRequestDto` | `InstalledPackageDto[]` |
 | `list_upgrades` → `listUpgrades(req)` | `req: ListUpgradesRequestDto` | `UpgradeCandidateDto[]` |
 | `refresh_provider_status` → `refreshProviderStatus(provider)` | `provider: string` | `ProviderStatusDto` |
+| `helper_stop` → `helperStop()` | — | `HelperStateDto` (`inactive`) |
+| `helper_restart` → `helperRestart()` | — | `HelperStateDto` (`inactive`) |
 | `submit_job` → `submitJob(req)` | `req: SubmitRequestDto` | `SubmitResultDto` |
 | `cancel_job` → `cancelJob(jobId)` | `jobId: string` (UUID) | `JobSnapshotDto` |
 | `cancel_batch` → `cancelBatch(batchId)` | `batchId: string` (UUID) | `BatchSnapshotDto` |
@@ -119,7 +128,17 @@ accessor'ов — `camelCase`, IPC-имена — `snake_case` (Tauri сам п�
 - `getJobLog`: `tailBytes = null` — весь лог; число — не более N байт с конца (UTF-8-safe).
   Неизвестный/ещё не писавший лог job возвращает `""` (без ошибки), некорректный UUID —
   `invalid_request`.
+- `helperStop()` / `helperRestart()` (T4.2): останавливают elevated helper (`Shutdown`,
+  ожидание выхода до 3 с, затем terminate) и возвращают `{ state: "inactive" }`. Если helper
+  не запущен — no-op. Пока активен elevated job (`waiting_for_elevation`/`running`/
+  `cancelling`), возвращается `ApiError { code: "conflict", retryable: false }`. `restart`
+  сейчас равен `stop`: следующий machine-job лениво запустит helper заново (UAC снова);
+  предзапуска нет.
 - `cancelJob` идемпотентен: для уже завершённого job возвращается его финальный snapshot.
+  Для `queued` job сразу `cancelled`; для `waiting_for_elevation` (запуск helper/UAC/ожидание
+  `Accepted`) и `running` — `cancelling`, затем `cancelled` (у elevated job'а — после
+  `Cancel` helper'у и терминального кадра; хелпер при отмене во время запуска не остаётся
+  висеть).
 - `retryJob` создаёт **новый** job из сохранённого запроса; допустим только для `Failed` с
   `retryable: true`, иначе `not_retryable`.
 - `listHistory`: все поля `HistoryQueryDto` необязательны (`limit` по умолчанию 50, максимум
@@ -159,6 +178,26 @@ accessor'ов — `camelCase`, IPC-имена — `snake_case` (Tauri сам п�
 - `ProviderStatusDto` — тег `state`: `{ state: "checking" }`,
   `{ state: "ready", id, name, version, cli_available } & ProviderInfoDto`,
   `{ state: "degraded", reason, details? }`, `{ state: "unavailable", reason, details? }`.
+- `HelperStateDto` — тег `state`: `{ state: "inactive" }`, `{ state: "starting" }` (запуск
+  helper/UAC/подключение/handshake), `{ state: "active", version, winget_version?, pid? }`,
+  `{ state: "unavailable", code, message }`. `AppSnapshotDto.helper_state` содержит текущее
+  состояние. Коды `unavailable`: `helper_uac_declined`, `helper_not_found`,
+  `helper_launch_failed`, `helper_connect_timeout`, `helper_handshake_failed`,
+  `helper_version_mismatch`, `helper_protocol_error`, `helper_timeout`, `helper_lost`,
+  `helper_busy`.
+- Маршрутизация (T4.2): `install`/`uninstall`/`upgrade` с `scope: "machine"` получают
+  `execution: "elevated"` и исполняются helper'ом (провайдер в процессе `wingui.exe` не
+  вызывается); `user`/`any` — `execution: "local"`. `UpgradeAll` берёт scope из кандидата
+  (`user → user`, `machine → machine` → elevated, `unknown → any` → local).
+- Elevated job: `queued → waiting_for_elevation` (запуск helper/UAC/handshake/ожидание
+  `Accepted`) `→ running` (после `Accepted`) `→ succeeded | failed | cancelled`, либо
+  `interrupted { reason: "helper_lost" }` при обрыве соединения/потере helper'а. Соединение
+  с helper'ом переиспользуется между job'ами (один UAC на серию); после успеха, отмены или
+  терминальной ошибки helper'а (`installer_failed`, `requires_elevation`, ...) соединение
+  остаётся `active`; после `helper_lost`/`busy`/protocol/timeout — сбрасывается, состояние
+  `unavailable`, следующий job запускает helper заново. Прогресс/логи/отмена проксируются как
+  у локальных job'ов (префикс `[stdout]`/`[stderr]`/`[system]` из `LogChunk` снимается один раз).
+  Во время долгого job'а брокер шлёт `Ping` каждые 10 с (idle-timeout helper'а — 10 мин).
 - `JobSnapshotDto`: `id`, `batch_id?`, `provider`, `action`, `target?`, `title`, `state`,
   `progress { phase?, fraction?, bytes?, total?, message?, updated_at }`, `execution`
   (`"local" | "elevated"`), `revision`, `created_at`, `started_at?`, `finished_at?`, `error?`,
@@ -207,6 +246,27 @@ runtime), `window_unavailable` (нет окна `main`), `window_error` (оши�
 (провайдерские); `requires_elevation` — **не** retryable (UI предлагает действие «Повторить от
 имени администратора», T4).
 
+Ошибки elevated job'ов (T4.2) попадают в `JobSnapshotDto.error` (`JobErrorDto { code, message,
+retryable, details? }`), а не в `ApiError` (`helper_stop`/`helper_restart` при активном job'е
+возвращают `ApiError.code = "conflict"`):
+
+- `helper_uac_declined` (UAC отклонён; `retryable: false`), `helper_not_found` (нет
+  `wingui-helper.exe`; `false`), `helper_launch_failed` (`true`), `helper_connect_timeout`
+  (`true`), `helper_timeout` (таймаут `Accepted`/handshake/отмены; `true`),
+  `helper_busy` (`true`), `helper_protocol_error` (`false`), `helper_handshake_failed`
+  (`false`), `helper_version_mismatch` (`false`).
+- `interrupted.helper_lost` + state `{ interrupted: { reason: "helper_lost" } }` (`retryable:
+  false`); после него runtime планирует refresh installed/upgrades (установка могла частично
+  пройти) и `DataChanged`.
+- Терминальные ошибки helper'а (например `installer_failed`, `requires_elevation`,
+  `blocked_by_policy`, `agreements_required`, `no_applicable_installer`) сохраняют `code`,
+  `message`, `retryable` и `details` (сериализованный `ProviderError`), как у локального
+  провайдера; `invalid_request` — `retryable: false`.
+- `retryJob` разрешён только при `retryable: true` (`helper_launch_failed`,
+  `helper_connect_timeout`, `helper_timeout`, `helper_busy` и retryable-ошибки helper'а);
+  для `helper_uac_declined`/`helper_version_mismatch`/`helper_not_found`/`helper_lost`/shutdown —
+  `not_retryable`.
+
 Примеры `details`:
 
 ```jsonc
@@ -245,7 +305,10 @@ runtime), `window_unavailable` (нет окна `main`), `window_error` (оши�
 - `export const tauriEvents` — встроенные события Tauri (можно не использовать).
 - Типы: по одному `export type X` на DTO (фазы serde отключены — `disable_serde_phases()`),
   плюс `Value` для `serde_json::Value`, `ApiError`, `AppEventDto`, `EventEnvelopeDto`,
-  `Value` и рантайм `typedError`/`makeEvent` в хвосте файла.
+  `HelperStateDto`, `Value` и рантайм `typedError`/`makeEvent` в хвосте файла.
+- `HelperStateDto` (`active`) использует `skip_serializing_if` для `winget_version`/`pid`:
+  в JSON отсутствие поля означает `None`; в TS это `winget_version?: string | null`,
+  `pid?: number | null`.
 - Перегенерация после изменения команд/событий/DTO:
 
   ```powershell

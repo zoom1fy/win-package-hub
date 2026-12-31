@@ -339,7 +339,8 @@ mod tests {
         assert!(to_install_request(&s, &winget()).is_err());
         s.id = "   ".to_owned();
         assert!(to_install_request(&s, &winget()).is_err());
-        s.id = "bad id with spaces".to_owned();
+        // Internal spaces are valid since T2.2 (ARP-style ids); control characters are not.
+        s.id = "bad\nid".to_owned();
         assert!(to_install_request(&s, &winget()).is_err());
 
         let mut s = spec();

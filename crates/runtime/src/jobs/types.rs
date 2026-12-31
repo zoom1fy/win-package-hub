@@ -70,7 +70,7 @@ pub enum InterruptReason {
     AppRestart,
     /// The application shut down while the job was still active.
     AppExit,
-    /// The elevated helper process was lost (reserved for T4).
+    /// The elevated helper process/connection was lost while the job was running.
     HelperLost,
 }
 
@@ -105,15 +105,17 @@ impl InterruptReason {
 /// Active states: `Queued`, `WaitingForElevation`, `Running`, `Cancelling`.
 /// Terminal states: `Succeeded`, `Failed`, `Cancelled`, `Interrupted`.
 ///
-/// `WaitingForElevation` is reserved for the elevated-helper routing (T4); the runtime
-/// never enters it in this revision, but treats it as active for deduplication and
-/// cancellation (cancelling such a job finalizes it immediately as `Cancelled`).
+/// `WaitingForElevation` is entered by the worker of an elevated job (`scope == Machine`)
+/// while the helper is being launched (UAC), connected and handshaken and until the
+/// helper replies `Accepted`; the job then moves to `Running`. Cancelling a
+/// `WaitingForElevation` job behaves like cancelling a `Running` job: it becomes
+/// `Cancelling`, the worker's cancellation token fires and the job ends as `Cancelled`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobState {
     /// Waiting in the provider's FIFO queue.
     Queued,
-    /// Waiting for the elevated helper to pick the operation up (reserved for T4).
+    /// Waiting for the elevated helper (launch/UAC/handshake/`Accepted`).
     WaitingForElevation,
     /// The provider operation is executing.
     Running,
@@ -171,7 +173,7 @@ impl JobState {
 pub enum ExecutionLane {
     /// Executed by the runtime through the regular provider instance.
     Local,
-    /// Routed through the elevated helper (reserved for T4).
+    /// Routed through the elevated helper (`wingui-helper.exe`).
     Elevated,
 }
 
@@ -336,7 +338,8 @@ pub struct JobSnapshot {
     pub state: JobState,
     /// Latest progress.
     pub progress: JobProgress,
-    /// Execution lane (`Local` in this revision).
+    /// Execution lane: `Local` for the in-process provider, `Elevated` for machine-scope
+    /// mutations executed through the helper.
     pub execution: ExecutionLane,
     /// Revision of this snapshot, starting at `1`.
     pub revision: u64,

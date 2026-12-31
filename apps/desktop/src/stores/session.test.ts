@@ -39,6 +39,24 @@ describe("session store: hydrate", () => {
     expect(providerVersion(state.providers[0]!)).toBe("1.0.0");
   });
 
+  it("hydrates and updates the helper state from snapshot and events", () => {
+    expect(store().helperState).toEqual({ state: "inactive" });
+    store().hydrateFromSnapshot(
+      makeSnapshot({
+        helper_state: { state: "unavailable", code: "helper_uac_declined", message: "declined" },
+      }),
+    );
+    expect(store().helperState).toEqual({
+      state: "unavailable",
+      code: "helper_uac_declined",
+      message: "declined",
+    });
+    store().setHelperState({ state: "active", version: "0.1.0", pid: 77 });
+    expect(store().helperState).toEqual({ state: "active", version: "0.1.0", pid: 77 });
+    store().setHelperState({ state: "inactive" });
+    expect(store().helperState).toEqual({ state: "inactive" });
+  });
+
   it("tracks seq monotonically and ignores regressions", () => {
     store().setLastSeq(5);
     store().setLastSeq(3);

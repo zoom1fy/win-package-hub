@@ -679,6 +679,10 @@ async fn history_data_changed_is_emitted_once_per_batch_operation() {
 #[tokio::test(flavor = "multi_thread")]
 async fn upgrade_all_refreshes_lists_once_for_the_whole_batch() {
     let app = TestApp::start_demo().await;
+    // Keep Firefox on the local FakeProvider lane (unknown scope -> Any); machine-scope
+    // candidates are routed to the elevated helper and covered by `tests/elevated`.
+    app.fake.mark_not_installed("Mozilla.Firefox");
+    app.fake.mark_installed("Mozilla.Firefox", "133.0");
     app.fake.mark_installed("7zip.7zip", "24.08");
     assert!(
         wait_until(TIMEOUT, || async {

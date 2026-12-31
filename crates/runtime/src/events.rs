@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use wingui_core::{ProviderId, ProviderStatus};
 
+use crate::elevation::HelperState;
 use crate::jobs::{BatchSnapshot, JobSnapshot};
 use crate::settings::Settings;
 
@@ -77,6 +78,9 @@ pub enum AppEvent {
     },
     /// Cached health/status of a provider changed.
     ProviderStatusChanged(ProviderStatus),
+    /// The elevated helper connection state changed (`inactive`, `starting`, `active`,
+    /// `unavailable`). Emitted on every transition; carries the full new state.
+    HelperStateChanged(HelperState),
     /// Settings were updated and persisted.
     SettingsChanged(Settings),
     /// The subscriber lagged behind the broadcast buffer; re-synchronize with
@@ -279,5 +283,20 @@ mod tests {
         assert_eq!(json, serde_json::json!({"type": "resync_required"}));
         let back: AppEvent = serde_json::from_value(json).unwrap();
         assert_eq!(back, AppEvent::ResyncRequired);
+
+        let helper = HelperState::Unavailable {
+            code: "helper_lost".into(),
+            message: "gone".into(),
+        };
+        let json = serde_json::to_value(AppEvent::HelperStateChanged(helper.clone())).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "type": "helper_state_changed",
+                "data": {"state": "unavailable", "code": "helper_lost", "message": "gone"}
+            })
+        );
+        let back: AppEvent = serde_json::from_value(json).unwrap();
+        assert_eq!(back, AppEvent::HelperStateChanged(helper));
     }
 }

@@ -14,6 +14,8 @@
 //! * [`SettingsStore`] — versioned `settings.json` with validation and atomic replacement;
 //! * [`HistoryStore`] — SQLite job history (`rusqlite` bundled, WAL, `user_version`);
 //! * [`LogStore`] — per-job log files with UTF-8-safe tail reads;
+//! * [`ElevationBroker`] — launches/connects/handshakes the elevated `wingui-helper.exe`,
+//!   proxies progress, logs, heartbeats and cancellation, and exposes [`HelperState`];
 //! * [`AppService`] — the facade used by the Tauri layer and integration tests.
 //!
 //! # Not in this revision
@@ -21,9 +23,6 @@
 //! * Source management / `SubmitRequest::RefreshSources` — the provider contract has no
 //!   source API yet (T2.2 / T5.1). `Capabilities::source_management`, [`DataScope::Sources`]
 //!   and [`JobAction::RefreshSources`] are reserved.
-//! * Elevation — [`ExecutionLane::Elevated`], `JobState::WaitingForElevation` and
-//!   [`InterruptReason::HelperLost`] are reserved for T4; jobs always run on the local
-//!   lane and `helper_state` is not part of [`AppSnapshot`] yet.
 //! * Pin / export / import jobs — reserved in [`JobAction`]; only install, uninstall,
 //!   upgrade and `UpgradeAll` can be submitted.
 //!
@@ -68,6 +67,7 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+mod elevation;
 mod error;
 mod events;
 mod history;
@@ -78,6 +78,17 @@ mod registry;
 mod service;
 mod settings;
 
+#[cfg(windows)]
+pub use elevation::PipeHelperTransport;
+pub use elevation::{
+    build_helper_args, build_pipe_name, default_helper_transport, install_op_spec,
+    launch_error_code, launch_error_retryable, map_outcome, map_progress_event,
+    op_spec_for_request, parse_helper_log_line, resolve_helper_path, uninstall_op_spec,
+    upgrade_op_spec, validate_hello_ack, BrokerError, ElevatedAction, ElevationBroker,
+    ElevationConfig, HelperConnection, HelperLaunchError, HelperLaunchRequest, HelperProcess,
+    HelperReader, HelperState, HelperTransport, HelperTransportError, HelperWriter,
+    HELPER_EXE_NAME, HELPER_PATH_ENV,
+};
 pub use error::AppError;
 pub use events::{
     AppEvent, DataScope, EventBus, EventEnvelope, ProviderSnapshot, DEFAULT_EVENT_CAPACITY,
@@ -87,9 +98,9 @@ pub use history::{
     HISTORY_SCHEMA_VERSION, MAX_HISTORY_LIMIT,
 };
 pub use jobs::{
-    BatchKind, BatchSnapshot, BatchState, ExecutionLane, InterruptReason, JobAction, JobError,
-    JobProgress, JobQueue, JobRecord, JobRequest, JobSnapshot, JobState, QueueConfig,
-    SubmitRequest, SubmitResult,
+    execution_lane_for, BatchKind, BatchSnapshot, BatchState, ExecutionLane, InterruptReason,
+    JobAction, JobError, JobProgress, JobQueue, JobRecord, JobRequest, JobSnapshot, JobState,
+    QueueConfig, SubmitRequest, SubmitResult,
 };
 pub use logs::{JobLogHandle, LogStore};
 pub use query::{QueryConfig, QueryService, DEFAULT_REFRESH_DEBOUNCE, DEFAULT_STALE_AFTER};
