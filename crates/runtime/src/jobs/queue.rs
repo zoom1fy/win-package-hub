@@ -662,6 +662,13 @@ impl JobQueue {
             }
         };
         self.persist_insert(vec![record.clone()]).await?;
+        tracing::info!(
+            job_id = %record.snapshot.id,
+            provider = %record.snapshot.provider,
+            action = record.snapshot.action.as_str(),
+            target = %record.snapshot.target.as_ref().map(ToString::to_string).unwrap_or_default(),
+            "job submitted"
+        );
 
         let snapshot = {
             let mut state = self.lock_state();
@@ -853,6 +860,13 @@ impl JobQueue {
             .into_iter()
             .next()
             .ok_or_else(|| AppError::InvalidRequest("empty upgrade batch".into()))?;
+        tracing::info!(
+            batch_id = %batch_snapshot.id,
+            provider = %batch_snapshot.provider,
+            action = "upgrade_all",
+            jobs = batch_snapshot.total,
+            "upgrade_all batch submitted"
+        );
         Ok(SubmitResult {
             job: first,
             batch: Some(batch_snapshot),
@@ -996,6 +1010,15 @@ impl JobQueue {
         provider: Arc<dyn wingui_core::PackageProvider>,
         claimed: ClaimedJob,
     ) {
+        let provider_id = claimed.request.package().provider.clone();
+        tracing::info!(
+            job_id = %claimed.id,
+            provider = %provider_id,
+            action = claimed.action.as_str(),
+            execution = claimed.execution.as_str(),
+            target = %claimed.request.package(),
+            "job started"
+        );
         let sink = match self.logs.create_job_log(&claimed.id) {
             Ok(handle) => LogSink::new(handle),
             Err(error) => {
@@ -1229,6 +1252,38 @@ impl JobQueue {
             state.push_recent(record.snapshot.clone(), record.request.clone());
             record
         };
+        let error_code = record
+            .snapshot
+            .error
+            .as_ref()
+            .map(|error| error.code.as_str())
+            .unwrap_or("");
+        let hresult = job_error_hresult(record.snapshot.error.as_ref());
+        let is_failure = matches!(
+            record.snapshot.state,
+            JobState::Failed | JobState::Interrupted { .. }
+        );
+        if is_failure {
+            tracing::warn!(
+                job_id = %record.snapshot.id,
+                provider = %record.snapshot.provider,
+                action = record.snapshot.action.as_str(),
+                state = record.snapshot.state.as_str(),
+                error_code,
+                hresult = ?hresult,
+                "job finished with error"
+            );
+        } else {
+            tracing::info!(
+                job_id = %record.snapshot.id,
+                provider = %record.snapshot.provider,
+                action = record.snapshot.action.as_str(),
+                state = record.snapshot.state.as_str(),
+                error_code,
+                hresult = ?hresult,
+                "job finished"
+            );
+        }
         self.emit_all(outbox);
         // A succeeded job changed packages. A HelperLost interruption may also have left a
         // partially applied installation behind, so the UI lists are refreshed in both
@@ -1508,6 +1563,15 @@ pub fn execution_lane_for(request: &JobRequest) -> ExecutionLane {
     } else {
         ExecutionLane::Local
     }
+}
+
+fn job_error_hresult(error: Option<&JobError>) -> Option<i64> {
+    let details = error?.details.as_ref()?;
+    details
+        .get("installer_failed")
+        .or_else(|| details.get("download"))
+        .and_then(|payload| payload.get("hresult"))
+        .and_then(serde_json::Value::as_i64)
 }
 
 fn action_verb(action: JobAction) -> &'static str {

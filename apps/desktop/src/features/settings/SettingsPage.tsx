@@ -19,6 +19,7 @@ import { toastError, toastSuccess } from "../../lib/feedback";
 import { useT } from "../../lib/i18n";
 import { useUpdateSettingsMutation } from "../../lib/mutations";
 import { useSessionStore } from "../../stores/session";
+import { DiagnosticsSection } from "./DiagnosticsSection";
 import { HISTORY_LIMITS, validateSettingsDraft } from "./settingsValidation";
 
 function settingsEqual(a: SettingsDto | null, b: SettingsDto | null): boolean {
@@ -322,6 +323,8 @@ export function SettingsPage() {
               </Field>
             </div>
           </section>
+
+          <DiagnosticsSection />
 
           <div className="settings-footer">
             <span className="settings-footer__status" aria-live="polite">

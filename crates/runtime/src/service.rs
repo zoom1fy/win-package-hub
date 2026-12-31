@@ -16,6 +16,7 @@
 //!    background tasks, and checkpoints the database. After shutdown, mutating methods
 //!    return [`AppError::Shutdown`].
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -125,6 +126,15 @@ impl AppConfig {
         self.event_capacity = capacity;
         self
     }
+}
+
+/// Summary of one history/log retention pass (`AppService::prune_history_now`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PruneOutcome {
+    /// Number of terminal job history rows deleted.
+    pub history_deleted: usize,
+    /// Number of job log files deleted.
+    pub logs_deleted: usize,
 }
 
 /// Consistent snapshot of the whole application state, returned by
@@ -408,6 +418,10 @@ impl AppService {
         if lifecycle.started.load(Ordering::SeqCst) {
             return Ok(());
         }
+        tracing::info!(
+            providers = self.inner.registry.len(),
+            "starting application service"
+        );
 
         let history = Arc::clone(&self.inner.history);
         let recovered = tokio::task::spawn_blocking(move || {
@@ -424,6 +438,36 @@ impl AppService {
             self.inner.bus.emit(AppEvent::DataChanged {
                 scope: DataScope::History,
             });
+        }
+
+        // Apply the persisted retention policy after recovery. Pruning never touches active
+        // jobs or their logs and failures here must not prevent the service from starting.
+        let prune_service = self.clone();
+        match tokio::task::spawn_blocking(move || prune_service.prune_history_now()).await {
+            Ok(Ok(outcome)) => {
+                if outcome.history_deleted > 0 || outcome.logs_deleted > 0 {
+                    tracing::info!(
+                        history_deleted = outcome.history_deleted,
+                        logs_deleted = outcome.logs_deleted,
+                        "pruned old job history and job logs on startup"
+                    );
+                }
+                if outcome.history_deleted > 0 {
+                    self.inner.bus.emit(AppEvent::DataChanged {
+                        scope: DataScope::History,
+                    });
+                }
+            }
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    code = error.code(),
+                    error = %error,
+                    "failed to prune old job history/logs on startup"
+                );
+            }
+            Err(error) => {
+                tracing::warn!(error = %error, "history/log prune task failed on startup");
+            }
         }
 
         let cancel = CancellationToken::new();
@@ -447,6 +491,7 @@ impl AppService {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(status_join);
 
         lifecycle.started.store(true, Ordering::SeqCst);
+        tracing::info!("application service started");
         Ok(())
     }
 
@@ -458,6 +503,7 @@ impl AppService {
         if lifecycle.shutdown.swap(true, Ordering::SeqCst) {
             return;
         }
+        tracing::info!("shutting down application service");
         self.inner.queue.shutdown(InterruptReason::AppExit).await;
         // After the queue stopped/cancelled elevated workers: stop or terminate the helper
         // so no helper process outlives the application.
@@ -649,6 +695,52 @@ impl AppService {
         self.inner.logs.read_tail(&id, tail_bytes)
     }
 
+    // ----- retention / diagnostics ------------------------------------------------------
+
+    /// Current history database schema version (`PRAGMA user_version`).
+    pub fn history_schema_version(&self) -> Result<u32, AppError> {
+        self.inner.history.schema_version()
+    }
+
+    /// Applies the current `Settings.history` retention policy immediately: terminal history
+    /// rows older than `retention_days` or beyond `max_entries` are deleted, their job log
+    /// files are removed, and job log files older than `log_retention_days` are pruned.
+    ///
+    /// Active/unfinished jobs and their logs are never touched. Safe to call at any time;
+    /// `AppService::start` and `update_settings` call it automatically (prune errors during
+    /// startup/settings update are logged and do not fail the operation).
+    pub fn prune_history_now(&self) -> Result<PruneOutcome, AppError> {
+        let history_settings = self.inner.settings.get().history;
+        let active: HashSet<JobId> = self
+            .inner
+            .queue
+            .list_jobs()
+            .into_iter()
+            .map(|job| job.id)
+            .collect();
+        let report = self.inner.history.prune_detailed(
+            history_settings.retention_days,
+            history_settings.max_entries,
+        )?;
+        let mut logs_deleted = 0usize;
+        for id in &report.deleted_ids {
+            if active.contains(id) {
+                continue;
+            }
+            if self.inner.logs.remove_job_log(id)? {
+                logs_deleted += 1;
+            }
+        }
+        logs_deleted += self
+            .inner
+            .logs
+            .prune_excluding(history_settings.log_retention_days, &active)?;
+        Ok(PruneOutcome {
+            history_deleted: report.deleted,
+            logs_deleted,
+        })
+    }
+
     // ----- settings -------------------------------------------------------------------
 
     /// Warning produced if the settings file was corrupt at load time.
@@ -664,11 +756,41 @@ impl AppService {
     /// Validates, persists and applies new settings, then emits
     /// [`AppEvent::SettingsChanged`]. On failure the in-memory settings and the file stay
     /// unchanged.
+    ///
+    /// When the history retention settings changed, the new policy is applied immediately
+    /// (`prune_history_now`); pruning failures are logged as warnings and never fail the
+    /// settings update.
     pub fn update_settings(&self, settings: Settings) -> Result<Settings, AppError> {
+        let previous = self.inner.settings.get();
         let updated = self.inner.settings.update(settings)?;
         self.inner
             .bus
             .emit(AppEvent::SettingsChanged(updated.clone()));
+        if previous.history != updated.history {
+            match self.prune_history_now() {
+                Ok(outcome) => {
+                    if outcome.history_deleted > 0 || outcome.logs_deleted > 0 {
+                        tracing::info!(
+                            history_deleted = outcome.history_deleted,
+                            logs_deleted = outcome.logs_deleted,
+                            "applied history retention settings"
+                        );
+                    }
+                    if outcome.history_deleted > 0 {
+                        self.inner.bus.emit(AppEvent::DataChanged {
+                            scope: DataScope::History,
+                        });
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        code = error.code(),
+                        error = %error,
+                        "failed to prune history/logs after settings update"
+                    );
+                }
+            }
+        }
         Ok(updated)
     }
 }

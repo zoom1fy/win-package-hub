@@ -10,6 +10,9 @@ import { commands } from "../bindings";
 import type {
   ApiError,
   AppSnapshotDto,
+  DiagnosticsDto,
+  ExportDiagnosticsResultDto,
+  FrontendErrorDto,
   HelperStateDto,
   HistoryPageDto,
   HistoryQueryDto,
@@ -130,6 +133,12 @@ export const api = {
     unwrap(commands.listHistory(query)),
   getJobLog: (jobId: string, tailBytes: number | null): Promise<string> =>
     unwrap(commands.getJobLog(jobId, tailBytes)),
+  getDiagnostics: (): Promise<DiagnosticsDto> => unwrap(commands.getDiagnostics()),
+  exportDiagnostics: (): Promise<ExportDiagnosticsResultDto> =>
+    unwrap(commands.exportDiagnostics()),
+  openLogsFolder: (): Promise<null> => unwrap(commands.openLogsFolder()),
+  reportFrontendError: (payload: FrontendErrorDto): Promise<null> =>
+    unwrap(commands.reportFrontendError(payload)),
 };
 
 export type Api = typeof api;

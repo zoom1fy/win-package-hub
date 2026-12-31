@@ -7,15 +7,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    collect_until, install, job_record_with_state, next_event, package, wait_job_state,
-    wait_job_terminal, TestApp, TIMEOUT,
+    collect_until, install, job_record_at, job_record_with_state, next_event, package,
+    wait_job_state, wait_job_terminal, TestApp, TIMEOUT,
 };
 use wingui_core::{
-    JobId, PackageProvider, PackageRef, ProviderError, ProviderId, SearchQuery, Version,
+    JobId, LogStream, PackageProvider, PackageRef, ProviderError, ProviderId, SearchQuery, Version,
 };
 use wingui_runtime::{
     AppError, AppEvent, AppService, DataScope, ExecutionLane, HistoryQuery, HistoryStore,
-    InterruptReason, JobAction, JobState, JobStateFilter, Settings, Theme,
+    InterruptReason, JobAction, JobState, JobStateFilter, LogStore, Settings, Theme,
 };
 use wingui_testkit::{tempdir, wait_until, FakeProvider};
 
@@ -447,6 +447,190 @@ async fn update_settings_persists_emits_and_survives_restart() {
     assert_eq!(reloaded.get_settings(), updated);
     assert!(reloaded.settings_load_warning().is_none());
     reloaded.shutdown().await;
+}
+
+fn make_log_old(path: &std::path::Path, days: u64) {
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .expect("open log file to adjust mtime");
+    let modified = std::time::SystemTime::now()
+        .checked_sub(std::time::Duration::from_secs(days * 24 * 60 * 60))
+        .expect("valid old timestamp");
+    file.set_modified(modified).expect("set log mtime");
+}
+
+fn write_job_log(logs: &LogStore, job_id: JobId, line: &str) {
+    let handle = logs.create_job_log(&job_id).expect("create job log");
+    handle.sink().line(LogStream::System, line);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn start_prunes_old_terminal_history_and_logs_but_keeps_fresh() {
+    let dir = tempdir();
+    let db_path = dir.path().join("jobs.sqlite3");
+    let old_failed = job_record_at(
+        "Old.Failed",
+        JobAction::Install,
+        JobState::Failed,
+        chrono::Utc::now() - chrono::Duration::days(100),
+    );
+    let old_succeeded = job_record_at(
+        "Old.Succeeded",
+        JobAction::Install,
+        JobState::Succeeded,
+        chrono::Utc::now() - chrono::Duration::days(100),
+    );
+    let fresh_failed = job_record_at(
+        "Fresh.Failed",
+        JobAction::Install,
+        JobState::Failed,
+        chrono::Utc::now() - chrono::Duration::days(1),
+    );
+    {
+        let history = HistoryStore::open(&db_path).unwrap();
+        history
+            .insert_jobs(&[
+                old_failed.clone(),
+                old_succeeded.clone(),
+                fresh_failed.clone(),
+            ])
+            .unwrap();
+    }
+    let logs = LogStore::new(dir.path().join("logs").join("jobs")).unwrap();
+    for record in [&old_failed, &old_succeeded, &fresh_failed] {
+        write_job_log(&logs, record.snapshot.id, "hello");
+    }
+    make_log_old(&logs.job_log_path(&old_failed.snapshot.id), 100);
+    make_log_old(&logs.job_log_path(&old_succeeded.snapshot.id), 100);
+
+    let service = AppService::builder(dir.path())
+        .with_provider(Arc::new(FakeProvider::demo()) as Arc<dyn PackageProvider>)
+        .with_refresh_debounce(Duration::from_millis(20))
+        .build()
+        .unwrap();
+    service.start().await.unwrap();
+
+    let page = service.list_history(HistoryQuery::default()).await.unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].id, fresh_failed.snapshot.id);
+    assert!(!logs.job_log_path(&old_failed.snapshot.id).exists());
+    assert!(!logs.job_log_path(&old_succeeded.snapshot.id).exists());
+    assert!(logs.job_log_path(&fresh_failed.snapshot.id).exists());
+    assert!(service
+        .get_job_log(fresh_failed.snapshot.id, None)
+        .await
+        .unwrap()
+        .contains("hello"));
+    // Log polling for pruned job ids stays an empty-string success, never an error.
+    assert_eq!(
+        service
+            .get_job_log(old_failed.snapshot.id, None)
+            .await
+            .unwrap(),
+        ""
+    );
+    service.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn update_settings_prunes_old_history_and_logs_but_never_touches_active_job() {
+    let dir = tempdir();
+    let old_failed = job_record_at(
+        "Old.Failed",
+        JobAction::Install,
+        JobState::Failed,
+        chrono::Utc::now() - chrono::Duration::days(10),
+    );
+    let fresh_failed = job_record_at(
+        "Fresh.Failed",
+        JobAction::Install,
+        JobState::Failed,
+        chrono::Utc::now() - chrono::Duration::minutes(5),
+    );
+    {
+        let history = HistoryStore::open(dir.path().join("jobs.sqlite3")).unwrap();
+        history
+            .insert_jobs(&[old_failed.clone(), fresh_failed.clone()])
+            .unwrap();
+    }
+    let logs = LogStore::new(dir.path().join("logs").join("jobs")).unwrap();
+    for record in [&old_failed, &fresh_failed] {
+        write_job_log(&logs, record.snapshot.id, "hello");
+    }
+    make_log_old(&logs.job_log_path(&old_failed.snapshot.id), 10);
+
+    let fake = Arc::new(FakeProvider::demo());
+    let service = AppService::builder(dir.path())
+        .with_provider(fake.clone() as Arc<dyn PackageProvider>)
+        .with_progress_interval(Duration::from_millis(10))
+        .with_refresh_debounce(Duration::from_millis(20))
+        .build()
+        .unwrap();
+    service.start().await.unwrap();
+    assert_eq!(
+        service
+            .list_history(HistoryQuery::default())
+            .await
+            .unwrap()
+            .total,
+        2
+    );
+
+    // Start a hanging job so its job log is active while retention is tightened.
+    fake.hang_next();
+    let active = service.submit(install("Active.Package")).await.unwrap().job;
+    wait_job_state(&service, active.id, JobState::Running).await;
+    let active_log = logs.job_log_path(&active.id);
+    assert!(active_log.exists());
+    make_log_old(&active_log, 10);
+    let active_log_before = service.get_job_log(active.id, None).await.unwrap();
+    assert!(active_log_before.contains("job started"));
+
+    let mut settings = service.get_settings();
+    settings.history.retention_days = 1;
+    settings.history.log_retention_days = 1;
+    service.update_settings(settings).unwrap();
+
+    // The old terminal row and its log are gone immediately after update_settings.
+    let page = service.list_history(HistoryQuery::default()).await.unwrap();
+    let ids: Vec<JobId> = page.items.iter().map(|item| item.id).collect();
+    assert!(!ids.contains(&old_failed.snapshot.id));
+    assert!(ids.contains(&fresh_failed.snapshot.id));
+    assert!(ids.contains(&active.id), "the active job row must survive");
+    assert!(!logs.job_log_path(&old_failed.snapshot.id).exists());
+    assert!(logs.job_log_path(&fresh_failed.snapshot.id).exists());
+
+    // The active job's log is older than log_retention_days by mtime but must be kept.
+    assert!(active_log.exists(), "active job log must not be pruned");
+    assert!(service
+        .get_job_log(active.id, None)
+        .await
+        .unwrap()
+        .contains("job started"));
+    assert_eq!(service.list_jobs().len(), 1);
+
+    // A repeated prune is a no-op and list_history/get_job_log keep working.
+    let outcome = service.prune_history_now().unwrap();
+    assert_eq!(outcome.history_deleted, 0);
+    assert_eq!(outcome.logs_deleted, 0);
+    assert!(service
+        .get_job_log(old_failed.snapshot.id, None)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        service
+            .list_history(HistoryQuery::default())
+            .await
+            .unwrap()
+            .total,
+        2
+    );
+
+    tokio::time::timeout(TIMEOUT, service.shutdown())
+        .await
+        .expect("shutdown must not hang on a hanging provider job");
 }
 
 #[tokio::test(flavor = "multi_thread")]

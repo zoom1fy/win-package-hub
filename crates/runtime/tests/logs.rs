@@ -172,6 +172,31 @@ fn prune_before_deletes_only_old_log_files() {
 }
 
 #[test]
+fn prune_excluding_preserves_active_job_logs_and_remove_job_log_deletes_one() {
+    let (store, _dir) = store_in_temp();
+    let active = JobId::new_v7();
+    let terminal = JobId::new_v7();
+    for job in [&active, &terminal] {
+        let handle = store.create_job_log(job).unwrap();
+        handle.sink().line(LogStream::System, "hello");
+    }
+    let mut excluded = std::collections::HashSet::new();
+    excluded.insert(active);
+    // Cutoff in the future: every log is old enough, but the active job is excluded.
+    let removed = store
+        .prune_before_excluding(Utc::now() + chrono::Duration::seconds(60), &excluded)
+        .unwrap();
+    assert_eq!(removed, 1);
+    assert!(store.job_log_path(&active).exists());
+    assert!(!store.job_log_path(&terminal).exists());
+    assert_eq!(store.prune_excluding(30, &excluded).unwrap(), 0);
+
+    assert!(store.remove_job_log(&active).unwrap());
+    assert!(!store.remove_job_log(&active).unwrap());
+    assert_eq!(store.read_tail(&active, None).unwrap(), "");
+}
+
+#[test]
 fn missing_log_directory_is_tolerated_by_prune() {
     let dir = tempdir();
     let store = LogStore::new(dir.path().join("logs")).unwrap();

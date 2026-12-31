@@ -3,6 +3,7 @@ import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { describeError } from "../lib/errors";
 import { t } from "../lib/i18n";
+import { api } from "../lib/ipc";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -22,6 +23,19 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error("Unhandled UI error", error, info.componentStack);
+    // Fire-and-forget: reporting must never break the fallback screen (or tests without Tauri).
+    const route =
+      typeof window !== "undefined" && window.location
+        ? `${window.location.pathname}${window.location.search}`
+        : null;
+    void api
+      .reportFrontendError({
+        message: error.message || error.name || "Unknown UI error",
+        stack: error.stack ?? null,
+        component_stack: info.componentStack ?? null,
+        route,
+      })
+      .catch(() => {});
   }
 
   private readonly reload = () => {

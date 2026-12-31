@@ -147,6 +147,36 @@ impl ProviderRegistry {
             }
         };
         if changed {
+            let (state, version, reason) = match &status {
+                ProviderStatus::Checking => ("checking", None, None),
+                ProviderStatus::Ready(info) => ("ready", info.version.as_deref(), None),
+                ProviderStatus::Degraded { reason, .. } => {
+                    ("degraded", None, Some(reason.as_str()))
+                }
+                ProviderStatus::Unavailable { reason, .. } => {
+                    ("unavailable", None, Some(reason.as_str()))
+                }
+            };
+            if matches!(
+                &status,
+                ProviderStatus::Degraded { .. } | ProviderStatus::Unavailable { .. }
+            ) {
+                tracing::warn!(
+                    provider = %provider_id,
+                    status = state,
+                    version = version.unwrap_or(""),
+                    reason = reason.unwrap_or(""),
+                    "provider status changed"
+                );
+            } else {
+                tracing::info!(
+                    provider = %provider_id,
+                    status = state,
+                    version = version.unwrap_or(""),
+                    reason = reason.unwrap_or(""),
+                    "provider status changed"
+                );
+            }
             self.bus.emit(AppEvent::ProviderStatusChanged(status));
         }
         Ok(changed)

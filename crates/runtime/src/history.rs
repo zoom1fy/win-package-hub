@@ -157,6 +157,16 @@ pub struct HistoryPage {
     pub total: u64,
 }
 
+/// Result of pruning history rows (used by [`HistoryStore::prune_detailed`] so the
+/// caller can also remove the per-job log files of the removed rows).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct HistoryPruneReport {
+    /// Number of deleted history rows.
+    pub deleted: usize,
+    /// Ids of the deleted jobs (valid UUIDs only).
+    pub deleted_ids: Vec<JobId>,
+}
+
 const V1_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY NOT NULL,
@@ -522,24 +532,66 @@ impl HistoryStore {
         })
     }
 
-    /// Deletes old history rows: first everything created more than `retention_days` days
-    /// ago, then anything beyond the newest `max_entries` rows. Returns the number of
-    /// deleted rows.
+    /// Deletes old **terminal** history rows: first terminal rows created more than
+    /// `retention_days` days ago, then terminal rows beyond the newest `max_entries` rows.
+    ///
+    /// Active/unfinished rows (`queued`, `waiting_for_elevation`, `running`, `cancelling`)
+    /// are never deleted, even if they are older than the retention window or fall outside
+    /// the newest `max_entries`. Returns the number of deleted rows.
     pub fn prune(&self, retention_days: u32, max_entries: u32) -> Result<usize, AppError> {
+        Ok(self.prune_detailed(retention_days, max_entries)?.deleted)
+    }
+
+    /// Like [`HistoryStore::prune`], but also returns the ids of the deleted rows so the
+    /// caller can remove their job log files. Only terminal rows are ever deleted; active
+    /// rows are always preserved.
+    pub(crate) fn prune_detailed(
+        &self,
+        retention_days: u32,
+        max_entries: u32,
+    ) -> Result<HistoryPruneReport, AppError> {
+        const TERMINAL: &str = "'succeeded', 'failed', 'cancelled', 'interrupted'";
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let days = i64::from(retention_days.max(1));
         let cutoff = timestamp_to_db(&(Utc::now() - chrono::Duration::days(days)));
-        let deleted_by_age =
-            tx.execute("DELETE FROM jobs WHERE created_at < ?1", params![cutoff])?;
-        let deleted_by_count = tx.execute(
-            "DELETE FROM jobs WHERE id NOT IN (\
-                 SELECT id FROM jobs ORDER BY created_at DESC, id DESC LIMIT ?1\
-             )",
-            params![i64::from(max_entries)],
-        )?;
+        let mut report = HistoryPruneReport::default();
+
+        {
+            let sql = format!(
+                "DELETE FROM jobs WHERE state IN ({TERMINAL}) AND created_at < ?1 \
+                 RETURNING id"
+            );
+            let mut stmt = tx.prepare(&sql)?;
+            let rows = stmt.query_map(params![cutoff], |row| row.get::<_, String>(0))?;
+            for row in rows {
+                let id = row?;
+                report.deleted += 1;
+                if let Ok(job_id) = id.parse::<JobId>() {
+                    report.deleted_ids.push(job_id);
+                }
+            }
+        }
+        {
+            let sql = format!(
+                "DELETE FROM jobs WHERE state IN ({TERMINAL}) AND id NOT IN (\
+                     SELECT id FROM jobs ORDER BY created_at DESC, id DESC LIMIT ?1\
+                 ) RETURNING id"
+            );
+            let mut stmt = tx.prepare(&sql)?;
+            let rows = stmt.query_map(params![i64::from(max_entries)], |row| {
+                row.get::<_, String>(0)
+            })?;
+            for row in rows {
+                let id = row?;
+                report.deleted += 1;
+                if let Ok(job_id) = id.parse::<JobId>() {
+                    report.deleted_ids.push(job_id);
+                }
+            }
+        }
         tx.commit()?;
-        Ok(deleted_by_age + deleted_by_count)
+        Ok(report)
     }
 
     /// Flushes the WAL back into the main database file (best effort, used on shutdown).

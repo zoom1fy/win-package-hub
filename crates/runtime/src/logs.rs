@@ -5,6 +5,7 @@
 //! `<RFC 3339 UTC millis> [<stream>] <text>` and flushed immediately, so the UI can poll
 //! `get_job_log` while a job is still running. Logs are not sent through the event bus.
 
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -95,16 +96,43 @@ impl LogStore {
 
     /// Deletes job log files whose last modification time is older than
     /// `retention_days` days. Returns the number of deleted files.
+    ///
+    /// This method has no knowledge of active jobs; callers that prune while jobs can be
+    /// running (the application facade) must use [`LogStore::prune_excluding`] and pass the
+    /// ids of active jobs so their logs are never touched.
     pub fn prune(&self, retention_days: u32) -> Result<usize, AppError> {
+        self.prune_excluding(retention_days, &HashSet::new())
+    }
+
+    /// Like [`LogStore::prune`], but never deletes log files whose job id is in `excluded`
+    /// (active/unfinished jobs). Returns the number of deleted files.
+    pub fn prune_excluding(
+        &self,
+        retention_days: u32,
+        excluded: &HashSet<JobId>,
+    ) -> Result<usize, AppError> {
         let days = i64::from(retention_days.max(1));
         let cutoff = Utc::now() - chrono::Duration::days(days);
-        self.prune_before(cutoff)
+        self.prune_before_excluding(cutoff, excluded)
     }
 
     /// Deletes job log files last modified before `cutoff`. Returns the number of
     /// deleted files. Non-`.log` entries and subdirectories are ignored; a missing log
     /// directory counts as zero files.
+    ///
+    /// Callers that prune while jobs can be active should prefer
+    /// [`LogStore::prune_before_excluding`] so active job logs are preserved.
     pub fn prune_before(&self, cutoff: Timestamp) -> Result<usize, AppError> {
+        self.prune_before_excluding(cutoff, &HashSet::new())
+    }
+
+    /// Like [`LogStore::prune_before`], but never deletes the log file of a job whose id
+    /// is in `excluded`. Returns the number of deleted files.
+    pub fn prune_before_excluding(
+        &self,
+        cutoff: Timestamp,
+        excluded: &HashSet<JobId>,
+    ) -> Result<usize, AppError> {
         let entries = match std::fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
@@ -116,6 +144,13 @@ impl LogStore {
             let path = entry.path();
             if path.extension().and_then(|ext| ext.to_str()) != Some("log") {
                 continue;
+            }
+            if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
+                if let Ok(job_id) = stem.parse::<JobId>() {
+                    if excluded.contains(&job_id) {
+                        continue;
+                    }
+                }
             }
             let metadata = match entry.metadata() {
                 Ok(metadata) => metadata,
@@ -135,6 +170,16 @@ impl LogStore {
             }
         }
         Ok(removed)
+    }
+
+    /// Removes the log file of `job_id` if it exists. Returns `true` when a file was
+    /// deleted, `false` when there was nothing to delete.
+    pub fn remove_job_log(&self, job_id: &JobId) -> Result<bool, AppError> {
+        match std::fs::remove_file(self.job_log_path(job_id)) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(AppError::Io(error)),
+        }
     }
 }
 

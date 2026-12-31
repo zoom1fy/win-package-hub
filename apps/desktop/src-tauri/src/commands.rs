@@ -5,16 +5,20 @@
 //! The `*_impl` functions hold all argument conversion, service calls and error mapping, so
 //! they are covered by tests without a Tauri runtime or WebView.
 
+use std::path::Path;
+
 use tauri::{AppHandle, Manager, State};
 use wingui_core::PackageRef;
-use wingui_runtime::{AppService, HistoryQuery, SubmitRequest};
+use wingui_runtime::{AppError, AppService, HistoryQuery, SubmitRequest};
 
+use crate::bootstrap::{app_logs_dir, RuntimeMode};
+use crate::diagnostics::collect_diagnostics;
 use crate::ipc::{
     parse_batch_id, parse_job_id, parse_provider_id, ApiError, AppSnapshotDto, BatchSnapshotDto,
-    HelperStateDto, HistoryPageDto, HistoryQueryDto, InstalledPackageDto, JobSnapshotDto,
-    ListInstalledRequestDto, ListUpgradesRequestDto, PackageDetailsDto, PackageRefDto,
-    ProviderStatusDto, SearchRequestDto, SearchResultDto, SettingsDto, SubmitRequestDto,
-    SubmitResultDto, UpgradeCandidateDto,
+    DiagnosticsDto, ExportDiagnosticsResultDto, FrontendErrorDto, HelperStateDto, HistoryPageDto,
+    HistoryQueryDto, InstalledPackageDto, JobSnapshotDto, ListInstalledRequestDto,
+    ListUpgradesRequestDto, PackageDetailsDto, PackageRefDto, ProviderStatusDto, SearchRequestDto,
+    SearchResultDto, SettingsDto, SubmitRequestDto, SubmitResultDto, UpgradeCandidateDto,
 };
 use crate::state::DesktopState;
 
@@ -435,6 +439,172 @@ pub async fn get_job_log(
     get_job_log_impl(state.service(), &job_id, tail_bytes).await
 }
 
+// ---------------------------------------------------------------------------------------------
+// Diagnostics and frontend error reporting
+// ---------------------------------------------------------------------------------------------
+
+/// Maximum length (bytes) of each frontend error text field accepted by the backend.
+pub const FRONTEND_ERROR_MAX_BYTES: usize = 16 * 1024;
+
+/// Truncates `value` to at most `max_bytes` bytes on a UTF-8 character boundary.
+fn truncate_utf8(value: &str, max_bytes: usize) -> String {
+    if value.len() <= max_bytes {
+        return value.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value[..end].to_owned()
+}
+
+/// Validates/normalizes a frontend error payload: every field is truncated to
+/// [`FRONTEND_ERROR_MAX_BYTES`]. Exposed for tests.
+pub fn sanitize_frontend_error(payload: FrontendErrorDto) -> FrontendErrorDto {
+    FrontendErrorDto {
+        message: truncate_utf8(&payload.message, FRONTEND_ERROR_MAX_BYTES),
+        stack: payload
+            .stack
+            .map(|value| truncate_utf8(&value, FRONTEND_ERROR_MAX_BYTES)),
+        component_stack: payload
+            .component_stack
+            .map(|value| truncate_utf8(&value, FRONTEND_ERROR_MAX_BYTES)),
+        route: payload
+            .route
+            .map(|value| truncate_utf8(&value, FRONTEND_ERROR_MAX_BYTES)),
+    }
+}
+
+/// Logs a frontend-reported error (`tracing::error!` with `kind = "frontend"`); never fails.
+pub fn report_frontend_error_impl(payload: FrontendErrorDto) -> Result<(), ApiError> {
+    let payload = sanitize_frontend_error(payload);
+    tracing::error!(
+        kind = "frontend",
+        route = payload.route.as_deref().unwrap_or(""),
+        message = %payload.message,
+        stack = payload.stack.as_deref().unwrap_or(""),
+        component_stack = payload.component_stack.as_deref().unwrap_or(""),
+        "frontend error reported"
+    );
+    Ok(())
+}
+
+/// Reports a frontend error (React error boundary). Fields are truncated to 16 KiB.
+#[tauri::command]
+pub async fn report_frontend_error(payload: FrontendErrorDto) -> Result<(), ApiError> {
+    report_frontend_error_impl(payload)
+}
+
+/// Collects the complete diagnostics snapshot (never fails; partial problems go to warnings).
+pub async fn get_diagnostics_impl(
+    svc: &AppService,
+    data_dir: &Path,
+    runtime_mode: RuntimeMode,
+) -> DiagnosticsDto {
+    collect_diagnostics(svc, data_dir, runtime_mode).await
+}
+
+/// Returns the diagnostics snapshot (structured fields + human-readable `text`).
+#[tauri::command]
+pub async fn get_diagnostics(state: State<'_, DesktopState>) -> Result<DiagnosticsDto, ApiError> {
+    Ok(get_diagnostics_impl(state.service(), state.data_dir(), state.runtime_mode()).await)
+}
+
+/// Writes the diagnostics text to `path` (helper for `export_diagnostics`, testable without
+/// a dialog).
+pub fn write_diagnostics_file(
+    path: &Path,
+    text: &str,
+) -> Result<ExportDiagnosticsResultDto, ApiError> {
+    std::fs::write(path, text.as_bytes()).map_err(|error| ApiError::from(AppError::Io(error)))?;
+    Ok(ExportDiagnosticsResultDto {
+        saved: true,
+        path: Some(path.to_string_lossy().into_owned()),
+        bytes: text.len(),
+    })
+}
+
+/// Collects diagnostics, opens the native save dialog in Rust (the WebView never supplies a
+/// path), and writes the UTF-8 report. Cancelling the dialog returns `saved: false`.
+pub async fn export_diagnostics_with_dialog(
+    svc: &AppService,
+    data_dir: &Path,
+    runtime_mode: RuntimeMode,
+) -> Result<ExportDiagnosticsResultDto, ApiError> {
+    let diagnostics = collect_diagnostics(svc, data_dir, runtime_mode).await;
+    let chosen = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .add_filter("Текст", &["txt"])
+            .set_file_name("wingui-diagnostics.txt")
+            .save_file()
+    })
+    .await
+    .map_err(|error| {
+        ApiError::new(
+            "io_error",
+            format!("save dialog task failed: {error}"),
+            false,
+            None,
+        )
+    })?;
+    let Some(path) = chosen else {
+        return Ok(ExportDiagnosticsResultDto {
+            saved: false,
+            path: None,
+            bytes: 0,
+        });
+    };
+    let text = diagnostics.text;
+    let path_for_write = path.clone();
+    tauri::async_runtime::spawn_blocking(move || write_diagnostics_file(&path_for_write, &text))
+        .await
+        .map_err(|error| {
+            ApiError::new(
+                "io_error",
+                format!("diagnostics write task failed: {error}"),
+                false,
+                None,
+            )
+        })?
+}
+
+/// Exports diagnostics to a user-chosen file via a native save dialog opened in Rust.
+#[tauri::command]
+pub async fn export_diagnostics(
+    state: State<'_, DesktopState>,
+) -> Result<ExportDiagnosticsResultDto, ApiError> {
+    export_diagnostics_with_dialog(state.service(), state.data_dir(), state.runtime_mode()).await
+}
+
+/// Opens the application log directory in Windows Explorer (path comes from Rust state, never
+/// from the WebView).
+pub fn open_logs_folder_impl(log_dir: &Path) -> Result<(), ApiError> {
+    std::fs::create_dir_all(log_dir).map_err(|error| ApiError::from(AppError::Io(error)))?;
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(log_dir)
+            .spawn()
+            .map_err(|error| ApiError::from(AppError::Io(error)))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Err(ApiError::new(
+            "unsupported",
+            "opening the logs folder is only supported on Windows",
+            false,
+            None,
+        ))
+    }
+}
+
+/// Opens the application logs folder (`<data_dir>/logs`) in Explorer.
+#[tauri::command]
+pub async fn open_logs_folder(state: State<'_, DesktopState>) -> Result<(), ApiError> {
+    open_logs_folder_impl(&app_logs_dir(state.data_dir()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -455,6 +625,145 @@ mod tests {
         assert_eq!(snapshot.settings, get_settings_impl(&svc));
         assert!(list_jobs_impl(&svc).is_empty());
         assert!(list_batches_impl(&svc).is_empty());
+    }
+
+    #[test]
+    fn frontend_error_payload_is_truncated_to_16_kib_and_accepted() {
+        let long = "x".repeat(FRONTEND_ERROR_MAX_BYTES + 500);
+        let sanitized = sanitize_frontend_error(FrontendErrorDto {
+            message: long.clone(),
+            stack: Some(long.clone()),
+            component_stack: Some("Привет, мир".into()),
+            route: Some("/settings".into()),
+        });
+        assert_eq!(sanitized.message.len(), FRONTEND_ERROR_MAX_BYTES);
+        assert_eq!(
+            sanitized.stack.as_deref().map(str::len),
+            Some(FRONTEND_ERROR_MAX_BYTES)
+        );
+        assert_eq!(sanitized.component_stack.as_deref(), Some("Привет, мир"));
+        assert_eq!(sanitized.route.as_deref(), Some("/settings"));
+        report_frontend_error_impl(sanitized).unwrap();
+
+        // Truncation never splits a multi-byte UTF-8 character.
+        let cyrillic = "я".repeat(FRONTEND_ERROR_MAX_BYTES);
+        let sanitized = sanitize_frontend_error(FrontendErrorDto {
+            message: cyrillic,
+            stack: None,
+            component_stack: None,
+            route: None,
+        });
+        assert!(sanitized.message.len() <= FRONTEND_ERROR_MAX_BYTES);
+        assert!(sanitized.message.is_char_boundary(sanitized.message.len()));
+        assert!(!sanitized.message.is_empty());
+    }
+
+    #[tokio::test]
+    async fn diagnostics_collects_snapshot_masks_log_tail_and_writes_report_file() {
+        use chrono::Utc;
+        use wingui_core::{InstallRequest, JobId, ProviderId};
+        use wingui_runtime::{
+            ExecutionLane, HistoryStore, JobAction, JobError, JobProgress, JobRecord, JobRequest,
+            JobSnapshot, JobState, HISTORY_SCHEMA_VERSION,
+        };
+
+        let dir = wingui_testkit::tempdir();
+        {
+            let provider = ProviderId::new("fake").unwrap();
+            let package = wingui_core::PackageRef::new(provider.clone(), "Broken.App");
+            let id = JobId::new_v7();
+            let now = Utc::now();
+            let snapshot = JobSnapshot {
+                id,
+                batch_id: None,
+                provider,
+                action: JobAction::Install,
+                target: Some(package.clone()),
+                title: "Install Broken.App".into(),
+                state: JobState::Failed,
+                progress: JobProgress::default(),
+                execution: ExecutionLane::Local,
+                revision: 2,
+                created_at: now,
+                started_at: None,
+                finished_at: Some(now),
+                error: Some(JobError {
+                    code: "installer_failed".into(),
+                    message: "msi failed".into(),
+                    retryable: false,
+                    details: None,
+                }),
+                outcome: None,
+            };
+            let record = JobRecord::new(
+                snapshot,
+                JobRequest::Install(InstallRequest::new(package)),
+                None,
+            );
+            let history = HistoryStore::open(dir.path().join("jobs.sqlite3")).unwrap();
+            history.insert_job(&record).unwrap();
+        }
+
+        let svc = crate::bootstrap::create_service(dir.path(), crate::bootstrap::RuntimeMode::Fake)
+            .unwrap();
+        svc.start().await.unwrap();
+        std::fs::create_dir_all(dir.path().join("logs")).unwrap();
+        std::fs::write(
+            dir.path().join("logs").join("wingui.log.2026-12-31"),
+            "info provider status changed\npassword=hunter2 token=abc\n",
+        )
+        .unwrap();
+
+        let diagnostics =
+            get_diagnostics_impl(&svc, dir.path(), crate::bootstrap::RuntimeMode::Fake).await;
+        assert_eq!(diagnostics.app_version, env!("CARGO_PKG_VERSION"));
+        assert!(!diagnostics.os.is_empty());
+        assert_eq!(diagnostics.runtime_mode, "fake");
+        assert_eq!(
+            diagnostics.data_dir,
+            dir.path().to_string_lossy().into_owned()
+        );
+        assert_eq!(
+            diagnostics.log_dir,
+            dir.path().join("logs").to_string_lossy().into_owned()
+        );
+        assert_eq!(diagnostics.db_schema_version, Some(HISTORY_SCHEMA_VERSION));
+        assert_eq!(diagnostics.providers.len(), 1);
+        assert_eq!(diagnostics.providers[0].id, "fake");
+        assert_eq!(diagnostics.helper_state, HelperStateDto::Inactive);
+        assert_eq!(diagnostics.settings.ui.theme, crate::ipc::ThemeDto::System);
+        assert_eq!(diagnostics.active_jobs, 0);
+        assert_eq!(diagnostics.recent_failures.len(), 1);
+        assert_eq!(
+            diagnostics.recent_failures[0].error_code.as_deref(),
+            Some("installer_failed")
+        );
+        assert_eq!(diagnostics.log_files.len(), 1);
+        assert!(diagnostics.app_log_tail.contains("password=***"));
+        assert!(!diagnostics.app_log_tail.contains("hunter2"));
+        assert!(!diagnostics.app_log_tail.contains("token=abc"));
+        assert!(
+            diagnostics.warnings.is_empty(),
+            "{:?}",
+            diagnostics.warnings
+        );
+        assert!(diagnostics.text.contains("wingui diagnostics"));
+        assert!(diagnostics.text.contains("recent_failures"));
+        assert!(diagnostics.text.contains("app_log_tail"));
+        assert!(diagnostics.text.contains("installer_failed"));
+
+        let out_dir = dir.path().join("export");
+        std::fs::create_dir_all(&out_dir).unwrap();
+        let target = out_dir.join("wingui-diagnostics.txt");
+        let exported = write_diagnostics_file(&target, &diagnostics.text).unwrap();
+        assert!(exported.saved);
+        assert_eq!(
+            exported.path.as_deref(),
+            Some(target.to_string_lossy().as_ref())
+        );
+        assert_eq!(exported.bytes, diagnostics.text.len());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), diagnostics.text);
+        svc.shutdown().await;
     }
 
     #[tokio::test]
