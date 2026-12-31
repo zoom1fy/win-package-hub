@@ -1,0 +1,234 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag (e.g. v0.2.0), or leave empty to use the Cargo.toml version of the selected ref"
+        required: false
+        type: string
+        default: ""
+      draft:
+        description: "Create the GitHub Release as a draft"
+        required: false
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      tag:
+        description: "Tag to build and publish"
+        required: true
+        type: string
+      version:
+        description: "Version without the leading v"
+        required: true
+        type: string
+      draft:
+        description: "Create the GitHub Release as a draft"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    name: Build Windows package
+    runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout release ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Resolve release metadata
+        id: meta
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $tag = $env:INPUT_TAG
+          if (-not $tag -and $env:REF_TYPE -eq 'tag') { $tag = $env:REF_NAME }
+          if (-not $tag) {
+            $cargo = Get-Content Cargo.toml -Raw
+            if ($cargo -match '(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"') {
+              $tag = "v$($Matches[1])"
+            } else {
+              throw "Cannot determine version from Cargo.toml"
+            }
+          }
+          $version = $tag -replace '^v', ''
+          if ($version -notmatch '^\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?$') {
+            throw "Invalid version/tag: '$tag' (expected vX.Y.Z or vX.Y.Z-suffix)"
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Release tag: $tag (version $version)"
+
+      - name: Verify versions in manifests
+        shell: pwsh
+        run: |
+          $v = "${{ steps.meta.outputs.version }}"
+          $cargo = Get-Content Cargo.toml -Raw
+          if ($cargo -notmatch ('(?ms)^\[workspace\.package\].*?^version\s*=\s*"' + [regex]::Escape($v) + '"')) {
+            throw "Cargo.toml [workspace.package].version does not match $v"
+          }
+          $tauri = Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          if ($tauri.version -ne $v) { throw "tauri.conf.json version ($($tauri.version)) does not match $v" }
+          $pkg = Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json
+          if ($pkg.version -ne $v) { throw "package.json version ($($pkg.version)) does not match $v" }
+          Write-Host "Manifest versions match $v"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-rust
+
+      # Updater signing is optional until tauri-plugin-updater is configured (T5.4).
+      # Authenticode signing of wingui.exe/wingui-helper.exe can be added here before
+      # packaging (see docs/releasing.md); unsigned builds are produced by default.
+      - name: Build desktop application (embedded frontend)
+        working-directory: apps/desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npm ci
+          npm run tauri -- build --no-bundle
+
+      - name: Build elevated helper
+        run: cargo build --release -p wingui-helper --locked
+
+      - name: Stage package
+        shell: pwsh
+        run: |
+          $stage = "staging/package"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item target/release/wingui.exe $stage
+          Copy-Item target/release/wingui-helper.exe $stage
+          Copy-Item target/release/Microsoft.Management.Deployment.winmd $stage
+          Copy-Item README.md, CHANGELOG.md $stage
+          Get-ChildItem $stage | Select-Object Name, Length
+
+      - name: Extract release notes from CHANGELOG.md
+        run: python scripts/release/extract_notes.py --version "${{ steps.meta.outputs.version }}" --output staging/release-notes.md
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: wingui-windows-x64
+          # Wildcard uploads the files at the artifact root, so the publish job
+          # gets package/wingui.exe, package/wingui-helper.exe, ... directly.
+          path: staging/package/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@v4
+        with:
+          name: wingui-release-notes
+          path: staging/release-notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: build-windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows package
+        uses: actions/download-artifact@v4
+        with:
+          name: wingui-windows-x64
+          path: package
+
+      - name: Download release notes
+        uses: actions/download-artifact@v4
+        with:
+          name: wingui-release-notes
+          path: notes
+
+      - name: Create zip archive and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.build-windows.outputs.version }}"
+          FOLDER="wingui-${VERSION}-windows-x64"
+          mv package "$FOLDER"
+          zip -r "${FOLDER}.zip" "$FOLDER"
+          sha256sum "${FOLDER}.zip" > SHA256SUMS.txt
+          ls -lh "${FOLDER}.zip" SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build-windows.outputs.tag }}
+          VERSION: ${{ needs.build-windows.outputs.version }}
+          DRAFT: ${{ inputs.draft || false }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ZIP="wingui-${VERSION}-windows-x64.zip"
+          EXTRA_ARGS=()
+          if [ "$DRAFT" = "true" ]; then EXTRA_ARGS+=(--draft); fi
+          case "$TAG" in *-*) EXTRA_ARGS+=(--prerelease);; esac
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; uploading artifacts with --clobber"
+            gh release upload "$TAG" "$ZIP" SHA256SUMS.txt --clobber
+            if [ -s notes/release-notes.md ]; then
+              gh release edit "$TAG" --title "wingui $TAG" --notes-file notes/release-notes.md
+            fi
+          else
+            create_args=(--title "wingui $TAG")
+            edit_args=(--title "wingui $TAG")
+            if [ -s notes/release-notes.md ]; then
+              create_args+=(--notes-file notes/release-notes.md)
+              edit_args+=(--notes-file notes/release-notes.md)
+            else
+              create_args+=(--generate-notes)
+            fi
+            # If the tag does not exist yet (manual dispatch without a tag input),
+            # create it at the commit that was built.
+            if ! git ls-remote --exit-code --tags "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${TAG}" >/dev/null 2>&1; then
+              EXTRA_ARGS+=(--target "$TARGET_SHA")
+            fi
+            gh release create "$TAG" "$ZIP" SHA256SUMS.txt "${create_args[@]}" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
+          fi

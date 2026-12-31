@@ -24,3 +24,8 @@ Desktop.ini
 # Local artifacts
 /.tmp/
 *.log
+staging/
+
+# Python
+__pycache__/
+*.py[cod]
