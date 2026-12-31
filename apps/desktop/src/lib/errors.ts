@@ -1,0 +1,239 @@
+// Mapping of machine-readable error codes -> Russian UI text/hints.
+//
+// The UI never parses `ApiError.message`; it maps `code` (stable, not localised) to a
+// title and an optional hint/action. The raw diagnostic message is preserved separately
+// for tooltips/details so it stays useful for bug reports.
+
+import type { ApiError } from "../bindings";
+import { IpcError, isApiError } from "./ipc";
+
+export interface ErrorDescription {
+  /** Machine-readable code when known (`null` for non-IPC failures). */
+  code: string | null;
+  /** Short localised title. */
+  title: string;
+  /** Localised hint explaining what the user can do. */
+  hint: string | null;
+  /** Raw diagnostic message (English, from the backend); never parsed, shown verbatim. */
+  diagnostic: string | null;
+  /** Whether repeating the same call may succeed without user action. */
+  retryable: boolean;
+  /** `requires_elevation` (or an interrupted job): UI offers an elevated retry in T4. */
+  elevationRequired: boolean;
+}
+
+interface CodeInfo {
+  title: string;
+  hint?: string;
+}
+
+const CODE_MAP: Record<string, CodeInfo> = {
+  // Provider errors
+  unavailable: {
+    title: "Провайдер недоступен",
+    hint: "Проверьте статус провайдера на странице «Источники» и повторите проверку.",
+  },
+  unsupported: {
+    title: "Операция не поддерживается",
+    hint: "Провайдер не поддерживает это действие.",
+  },
+  not_found: {
+    title: "Пакет не найден",
+    hint: "Возможно, пакет переименован или удалён из источника.",
+  },
+  already_installed: { title: "Пакет уже установлен" },
+  agreements_required: {
+    title: "Нужно принять условия",
+    hint: "Примите условия использования пакета или источника и повторите операцию.",
+  },
+  requires_elevation: {
+    title: "Нужны права администратора",
+    hint: "Повторите операцию с повышением прав (появится в следующих версиях).",
+  },
+  blocked_by_policy: {
+    title: "Операция заблокирована политикой",
+    hint: "Установка или удаление пакета запрещены групповой политикой или политикой источника.",
+  },
+  no_applicable_installer: {
+    title: "Нет подходящего установщика",
+    hint: "Для этой системы не найден подходящий установщик пакета.",
+  },
+  no_applicable_upgrade: {
+    title: "Нет подходящего обновления",
+    hint: "Для установленной версии не найден подходящий вариант обновления.",
+  },
+  download_failed: {
+    title: "Не удалось загрузить установщик",
+    hint: "Проверьте подключение к сети и повторите попытку.",
+  },
+  installer_failed: {
+    title: "Установщик завершился с ошибкой",
+    hint: "Подробности — в логе задачи.",
+  },
+  cancelled: { title: "Операция отменена" },
+  timeout: {
+    title: "Превышено время ожидания",
+    hint: "Операция выполнялась слишком долго. Попробуйте повторить её.",
+  },
+  protocol_error: {
+    title: "Ошибка протокола",
+    hint: "Нарушен обмен с провайдером. Попробуйте повторить операцию.",
+  },
+  invalid_request: {
+    title: "Некорректный запрос",
+    hint: "Проверьте параметры операции.",
+  },
+  conflict: {
+    title: "Конфликт с другой операцией",
+    hint: "Дождитесь завершения активной операции с этим пакетом и повторите.",
+  },
+  // Runtime errors
+  job_not_found: { title: "Задача не найдена" },
+  batch_not_found: { title: "Группа задач не найдена" },
+  provider_not_found: { title: "Провайдер не найден" },
+  no_upgrades: { title: "Доступных обновлений нет" },
+  not_retryable: {
+    title: "Повтор невозможен",
+    hint: "Эту задачу нельзя повторить автоматически — устраните причину ошибки.",
+  },
+  storage_error: {
+    title: "Ошибка хранилища данных",
+    hint: "Не удалось прочитать или записать данные приложения.",
+  },
+  io_error: { title: "Ошибка ввода-вывода" },
+  serialization_error: { title: "Ошибка обработки данных" },
+  shutdown: {
+    title: "Приложение завершает работу",
+    hint: "Дождитесь завершения текущих операций или перезапустите приложение.",
+  },
+  // Tauri shell errors
+  window_unavailable: { title: "Окно приложения недоступно" },
+  window_error: { title: "Ошибка окна приложения" },
+  // Frontend-side IPC failure
+  ipc_failure: {
+    title: "Не удалось вызвать команду приложения",
+    hint: "Проверьте, что приложение запущено, и повторите попытку.",
+  },
+};
+
+const INTERRUPT_HINTS: Record<string, string> = {
+  app_restart: "Приложение было перезапущено во время выполнения задачи.",
+  app_exit: "Приложение завершилось во время выполнения задачи.",
+  helper_lost: "Служба выполнения с повышенными правами была потеряна.",
+};
+
+function describeCode(code: string, retryable: boolean, fallbackTitle?: string): ErrorDescription {
+  if (code.startsWith("interrupted.")) {
+    const reason = code.slice("interrupted.".length);
+    return {
+      code,
+      title: "Задача прервана",
+      hint: INTERRUPT_HINTS[reason] ?? "Выполнение задачи было прервано. Запустите её заново.",
+      diagnostic: null,
+      retryable,
+      elevationRequired: false,
+    };
+  }
+  const info = CODE_MAP[code];
+  return {
+    code,
+    title: info?.title ?? fallbackTitle ?? "Неизвестная ошибка",
+    hint: info?.hint ?? null,
+    diagnostic: null,
+    retryable,
+    elevationRequired: code === "requires_elevation",
+  };
+}
+
+/** Describes an error given its stable code (used for `ApiError` and `JobErrorDto`). */
+export function describeCodeOnly(
+  code: string | null | undefined,
+  retryable = false,
+  fallbackTitle?: string,
+): ErrorDescription {
+  if (!code) {
+    return {
+      code: null,
+      title: fallbackTitle ?? "Неизвестная ошибка",
+      hint: null,
+      diagnostic: null,
+      retryable,
+      elevationRequired: false,
+    };
+  }
+  return describeCode(code, retryable, fallbackTitle);
+}
+
+function asErrorLike(
+  value: unknown,
+): { code: string; message: string; retryable: boolean } | null {
+  if (value instanceof IpcError) {
+    return { code: value.code, message: value.message, retryable: value.retryable };
+  }
+  if (isApiError(value)) {
+    return { code: value.code, message: value.message, retryable: value.retryable };
+  }
+  return null;
+}
+
+/** Maps any thrown value / `ApiError`-shaped object to a localised description. */
+export function describeError(
+  error: unknown,
+  fallbackTitle = "Не удалось выполнить операцию",
+): ErrorDescription {
+  const like = asErrorLike(error);
+  if (like) {
+    const base = describeCode(like.code, like.retryable, fallbackTitle);
+    return { ...base, diagnostic: like.message || null };
+  }
+  if (error instanceof Error) {
+    return {
+      code: null,
+      title: fallbackTitle,
+      hint: null,
+      diagnostic: error.message || null,
+      retryable: false,
+      elevationRequired: false,
+    };
+  }
+  if (typeof error === "string" && error.length > 0) {
+    return {
+      code: null,
+      title: fallbackTitle,
+      hint: null,
+      diagnostic: error,
+      retryable: false,
+      elevationRequired: false,
+    };
+  }
+  return {
+    code: null,
+    title: fallbackTitle,
+    hint: null,
+    diagnostic: null,
+    retryable: false,
+    elevationRequired: false,
+  };
+}
+
+const PROVIDER_REASONS: Record<string, string> = {
+  winmd_missing: "Не найден компонент Windows.Management.Deployment (winmd).",
+  app_installer_missing: "App Installer (winget) не установлен или не зарегистрирован.",
+  worker_unavailable: "Не удалось запустить рабочий поток winget.",
+  com_activation_failed: "Не удалось подключиться к COM-серверу winget.",
+  worker_failed: "Сбой рабочего потока winget.",
+  timeout: "Проверка состояния winget заняла слишком много времени.",
+  no_usable_sources: "Нет доступных источников пакетов.",
+  version_unavailable: "Не удалось определить версию winget.",
+  sources_unavailable: "Не удалось получить список источников winget.",
+};
+
+/** Localises a provider status `reason` code; unknown reasons are shown verbatim. */
+export function describeProviderReason(reason: string): string {
+  return PROVIDER_REASONS[reason] ?? reason;
+}
+
+/** Helper for tests and call sites that only have an `ApiError`. */
+export function describeApiError(error: ApiError, fallbackTitle?: string): ErrorDescription {
+  return describeError(error, fallbackTitle);
+}

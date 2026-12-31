@@ -1,0 +1,84 @@
+// Toast helpers usable from components and plain event handlers alike.
+
+import { useUiStore } from "../stores/ui";
+import { describeError } from "./errors";
+import { t } from "./i18n";
+
+export function toastSuccess(title: string, description?: string): void {
+  useUiStore.getState().pushToast({
+    kind: "success",
+    title,
+    ...(description ? { description } : {}),
+  });
+}
+
+export function toastInfo(title: string, description?: string): void {
+  useUiStore.getState().pushToast({
+    kind: "info",
+    title,
+    ...(description ? { description } : {}),
+  });
+}
+
+/**
+ * Shows an error toast built from the mapped error code (never from the raw message
+ * alone). `fallbackTitle` is the action-specific heading; the mapped title/hint/code
+ * become the description.
+ */
+/**
+ * Settles a mutation promise with callbacks that run even if the component that
+ * started the mutation unmounts in the meantime (e.g. a cancel button disappearing as
+ * soon as the store receives the updated job). `mutate()` callbacks are observer-bound
+ * and would be skipped in that case, so UI feedback lives here instead.
+ */
+export function settle<T>(
+  promise: Promise<T>,
+  handlers: {
+    onSuccess?: (value: T) => void;
+    onError: (error: unknown) => void;
+    onSettled?: () => void;
+  },
+): void {
+  void promise.then(
+    (value) => {
+      try {
+        handlers.onSuccess?.(value);
+      } catch {
+        // UI feedback must never surface as an unhandled rejection.
+      }
+      try {
+        handlers.onSettled?.();
+      } catch {
+        // ignore
+      }
+    },
+    (error: unknown) => {
+      try {
+        handlers.onError(error);
+      } catch {
+        // ignore
+      }
+      try {
+        handlers.onSettled?.();
+      } catch {
+        // ignore
+      }
+    },
+  );
+}
+
+export function toastError(error: unknown, fallbackTitle?: string): void {
+  const info = describeError(error);
+  const title = fallbackTitle ?? info.title;
+  const parts: string[] = [];
+  if (fallbackTitle) parts.push(info.title);
+  const detail = info.hint ?? info.diagnostic;
+  if (detail) parts.push(detail);
+  if (info.code) parts.push(`${t("error.code", { code: info.code })}`);
+  const description = parts.join(" · ");
+  useUiStore.getState().pushToast({
+    kind: "error",
+    title,
+    ...(description ? { description } : {}),
+  });
+}

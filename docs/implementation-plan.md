@@ -140,7 +140,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   clippy/fmt; `tauri build`/`cargo tauri dev` smoke — насколько возможно без GUI-сессии.
 - **Выход:** backend отвечает на команды и шлёт события.
 
-### T1.4. Frontend shell (React/TS) — `[~]`
+### T1.4. Frontend shell (React/TS) — `[x]`
 - **Зависимости:** T1.3 (контракт команд/событий).
 - **Задача:** `apps/desktop` frontend: Vite + React + TS, роутинг (Discover, Installed,
   Updates, Activity, Sources, Settings), сгенерированные/типизированные DTO, `lib/ipc.ts`,
@@ -156,7 +156,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   `npm run build`.
 - **Выход:** UI работает с FakeProvider: поиск, списки, постановка/отмена/история задач.
 
-### T1.5. Интеграционный smoke каркаса — `[ ]` (оркестратор)
+### T1.5. Интеграционный smoke каркаса — `[~]` (оркестратор)
 - **Зависимости:** T1.3, T1.4.
 - **Задача:** собрать Tauri-приложение с FakeProvider, запустить (если доступна
   GUI-сессия) и проверить окно/команды; прогнать все проверки workspace; исправить
@@ -381,4 +381,5 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 | 2026-12-31 | T2.1 | WingetProvider read: 46 unit + 7 live passed (status Ready 1.30.320, search git 5 hits, details Git.Git 81 версий, installed 272, upgrades 33); ARP-ids не проходят PackageRef::validate — вопрос к T2.2/T3.1; clippy/fmt ok | c647c00 |
 | 2026-12-31 | T1.3 | Tauri 2 backend: 28 tests passed (18 unit + 2 event_pump + 8 ipc_flow); bindings.ts сгенерирован (19 команд, app://event); clippy/fmt ok; GUI smoke — T1.5 | 6ebae10 |
 | 2026-12-31 | T3.1 | WingetProvider mutations + CLI pin/export: 83 unit + live export passed (97 пакетов, версии включены, temp удалён); capabilities install/uninstall/upgrade/pinning/rich_progress=true; clippy/fmt ok | 13073ff |
-| 2026-12-31 | T3.2 | runtime settings-aware UpgradeAll, DataChanged(History), JobError tests; 109 tests passed + live AppService+WingetProvider (Ready 1.30.320, search 5, details 81 версий, installed 272/83 ARP, upgrades 33); clippy/fmt ok | см. `feat(runtime-winget)` |
+| 2026-12-31 | T3.2 | runtime settings-aware UpgradeAll, DataChanged(History), JobError tests; 109 tests passed + live AppService+WingetProvider (Ready 1.30.320, search 5, details 81 версий, installed 272/83 ARP, upgrades 33); clippy/fmt ok | fcef57a |
+| 2026-12-31 | T1.4 | frontend shell: typecheck/lint/build ok; 12 файлов / 66 тестов; dist собран; desktop cargo tests 28 ok | см. `feat(frontend-shell)` |
