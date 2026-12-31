@@ -9,6 +9,9 @@ export default defineConfig({
   clearScreen: false,
   envPrefix: ["VITE_", "TAURI_"],
   server: {
+    // Bind IPv4 loopback explicitly: Vite/Node may otherwise listen on ::1 only
+    // while WebView2 tries 127.0.0.1 for "localhost" (ERR_CONNECTION_REFUSED).
+    host: "127.0.0.1",
     port: 1420,
     strictPort: true,
     watch: {
