@@ -14,6 +14,7 @@ import type {
   ProviderStatusDto,
   SearchResultDto,
   SettingsDto,
+  SourceInfoDto,
   SubmitResultDto,
   UpgradeCandidateDto,
 } from "../bindings";
@@ -185,6 +186,17 @@ export function makeUpgrade(overrides: Partial<UpgradeCandidateDto> = {}): Upgra
     installed_version: "2.46.0",
     available_version: "2.47.1",
     scope: "user",
+    ...overrides,
+  };
+}
+
+export function makeSource(overrides: Partial<SourceInfoDto> = {}): SourceInfoDto {
+  return {
+    id: "fake",
+    name: "fake",
+    type: "fake",
+    argument: null,
+    explicit: false,
     ...overrides,
   };
 }

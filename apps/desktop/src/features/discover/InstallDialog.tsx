@@ -15,6 +15,7 @@ import { Select, type SelectOption } from "../../components/Select";
 import { toastError, toastSuccess } from "../../lib/feedback";
 import { sortVersionsNewestFirst } from "../../lib/format";
 import { useT } from "../../lib/i18n";
+import { formatJobTitle } from "../../lib/jobTitle";
 import { useSubmitJobMutation } from "../../lib/mutations";
 import { buildInstallRequest } from "../../lib/requests";
 
@@ -85,7 +86,7 @@ export function InstallDialog({ pkg, details, settings, onClose }: InstallDialog
       onSuccess: (result) => {
         toastSuccess(
           result.deduplicated ? t("install.dedup") : t("install.success"),
-          result.job.title,
+          formatJobTitle(result.job),
         );
         onClose();
       },

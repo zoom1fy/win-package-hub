@@ -20,9 +20,10 @@
 //!
 //! # Not in this revision
 //!
-//! * Source management / `SubmitRequest::RefreshSources` — the provider contract has no
-//!   source API yet (T2.2 / T5.1). `Capabilities::source_management`, [`DataScope::Sources`]
-//!   and [`JobAction::RefreshSources`] are reserved.
+//! * Source management / `SubmitRequest::RefreshSources` — only the read-only source
+//!   listing is available ([`PackageProvider::sources`] / [`AppService::list_sources`]);
+//!   adding, removing or refreshing sources is owned by T5.1. `Capabilities::source_management`,
+//!   [`DataScope::Sources`] and [`JobAction::RefreshSources`] are reserved.
 //! * Pin / export / import jobs — reserved in [`JobAction`]; only install, uninstall,
 //!   upgrade and `UpgradeAll` can be submitted.
 //!

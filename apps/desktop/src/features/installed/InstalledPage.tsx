@@ -13,6 +13,7 @@ import { cx } from "../../lib/cx";
 import { settle, toastError, toastSuccess } from "../../lib/feedback";
 import { formatVersion, isLocalWingetRecord, isUnknownVersion, packageKey } from "../../lib/format";
 import { useT } from "../../lib/i18n";
+import { formatJobTitle } from "../../lib/jobTitle";
 import { useForceRefreshInstalled, useSubmitJobMutation } from "../../lib/mutations";
 import { isCatalogUsable } from "../../lib/queries";
 import { buildUpgradeRequest } from "../../lib/requests";
@@ -182,7 +183,7 @@ export function InstalledPage() {
       onSuccess: (result) => {
         toastSuccess(
           result.deduplicated ? t("upgrade.dedup") : t("upgrade.success"),
-          result.job.title,
+          formatJobTitle(result.job),
         );
       },
       onError: (error) => toastError(error, t("upgrade.error")),

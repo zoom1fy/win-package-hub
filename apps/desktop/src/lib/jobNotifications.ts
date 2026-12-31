@@ -11,6 +11,7 @@ import {
 } from "../stores/jobs";
 import { describeErrorToast, type ToastPayload } from "./feedback";
 import { t } from "./i18n";
+import { formatJobTitle, jobTargetLabel } from "./jobTitle";
 
 function successToast(job: JobSnapshotDto): ToastPayload {
   const actionKey =
@@ -21,9 +22,12 @@ function successToast(job: JobSnapshotDto): ToastPayload {
         : job.action === "upgrade"
           ? "toast.job.upgraded"
           : null;
-  const title = actionKey ? t(actionKey) : t("toast.job.done", { title: job.title });
+  const title = actionKey ? t(actionKey) : t("toast.job.done", { title: formatJobTitle(job) });
   const parts: string[] = [];
-  if (actionKey && job.title) parts.push(job.title);
+  if (actionKey) {
+    const subject = jobTargetLabel(job);
+    if (subject) parts.push(subject);
+  }
   if (job.outcome?.reboot_required) parts.push(t("activity.job.rebootRequired"));
   return {
     kind: "success",
@@ -55,11 +59,11 @@ export function jobCompletionToast(
     case "succeeded":
       return successToast(job);
     case "failed": {
-      const title = t("toast.job.failed", { title: job.title });
+      const title = t("toast.job.failed", { title: formatJobTitle(job) });
       return job.error ? describeErrorToast(job.error, title) : { kind: "error", title };
     }
     case "cancelled":
-      return { kind: "info", title: t("toast.job.cancelled", { title: job.title }) };
+      return { kind: "info", title: t("toast.job.cancelled", { title: formatJobTitle(job) }) };
     default:
       // interrupted (app_exit / app_restart / helper_lost): never toast.
       return null;

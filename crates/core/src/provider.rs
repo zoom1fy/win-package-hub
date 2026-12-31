@@ -6,7 +6,7 @@ use crate::error::ProviderError;
 use crate::ids::{PackageRef, ProviderId};
 use crate::model::{
     Capabilities, ExportDoc, InstalledPackage, PackageDetails, ProviderStatus, SearchResult,
-    UpgradeCandidate,
+    SourceInfo, UpgradeCandidate,
 };
 use crate::op::{OpCtx, OpOutcome};
 use crate::request::{
@@ -32,8 +32,10 @@ use crate::request::{
 /// * `capabilities` must be consistent with the implemented methods: the default
 ///   optional methods below return [`ProviderError::Unsupported`], and a provider that
 ///   advertises `pinning`/`export_import` must override the corresponding methods.
-/// * Source management (`sources`, add/remove/refresh) is intentionally not part of this
-///   contract revision; the `source_management` capability flag is reserved for T5.1.
+/// * Source listing (`sources`) is optional and read-only: it returns the configured
+///   sources of the provider. Source management (add/remove/refresh) is intentionally
+///   not part of this contract revision; the `source_management` capability flag is
+///   reserved for T5.1.
 #[async_trait]
 pub trait PackageProvider: Send + Sync {
     /// Stable provider identifier (for example `winget` or `fake`).
@@ -56,6 +58,13 @@ pub trait PackageProvider: Send + Sync {
 
     /// Lists installed packages that have an applicable upgrade.
     async fn upgrades(&self) -> Result<Vec<UpgradeCandidate>, ProviderError>;
+
+    /// Lists the configured package sources of the provider. Read-only: adding, removing
+    /// or refreshing sources is reserved for T5.1. Optional; default returns
+    /// [`ProviderError::Unsupported`] with operation name `"sources"`.
+    async fn sources(&self) -> Result<Vec<SourceInfo>, ProviderError> {
+        Err(ProviderError::Unsupported("sources"))
+    }
 
     /// Installs a package.
     async fn install(
@@ -241,6 +250,10 @@ mod tests {
         };
         let err = provider.import(c, doc).await.unwrap_err();
         assert!(matches!(err, ProviderError::Unsupported("import")));
+
+        let err = provider.sources().await.unwrap_err();
+        assert!(matches!(err, ProviderError::Unsupported("sources")));
+        assert_eq!(err.code(), "unsupported");
     }
 
     #[tokio::test]
@@ -264,6 +277,10 @@ mod tests {
         ));
         assert!(provider.installed().await.unwrap().is_empty());
         assert!(provider.upgrades().await.unwrap().is_empty());
+        assert!(matches!(
+            provider.sources().await,
+            Err(ProviderError::Unsupported("sources"))
+        ));
 
         // A trait object can call default methods too.
         let (c, _rx) = ctx();

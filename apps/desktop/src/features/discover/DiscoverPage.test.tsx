@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../lib/ipc";
 import { useSessionStore } from "../../stores/session";
@@ -12,6 +12,7 @@ import {
   makeSearchResult,
   makeSettings,
   makeSnapshot,
+  makeSource,
   makeSubmitResult,
   makeSummary,
   makeUpgrade,
@@ -38,6 +39,8 @@ const firefox = makeSummary({
 beforeEach(() => {
   useSessionStore.getState().hydrateFromSnapshot(makeSnapshot({ seq: 1, providers: [makeProvider()] }));
   useUiStore.setState({ selectedPackage: null });
+  // The source filter is only shown for >= 2 sources; existing tests default to none.
+  vi.spyOn(api, "listSources").mockResolvedValue([]);
 });
 
 describe("DiscoverPage", () => {
@@ -405,6 +408,170 @@ describe("DiscoverPage", () => {
         accept_package_agreements: true,
         skip_dependencies: true,
       });
+    });
+  });
+
+  describe("source filter", () => {
+    const WINGET_SOURCES = [
+      makeSource({ id: "winget", name: "winget", type: "Microsoft.PreIndexed.Package" }),
+      makeSource({ id: "msstore", name: "msstore", type: "Microsoft.Store" }),
+    ];
+
+    function hydrateWingetProvider() {
+      useSessionStore.getState().hydrateFromSnapshot(
+        makeSnapshot({
+          seq: 1,
+          providers: [
+            makeProvider({
+              id: "winget",
+              status: {
+                state: "ready",
+                id: "winget",
+                name: "Windows Package Manager",
+                version: "1.30.320",
+                cli_available: true,
+              },
+            }),
+          ],
+        }),
+      );
+    }
+
+    it("shows the source filter for two sources and re-runs the search for the chosen source", async () => {
+      hydrateWingetProvider();
+      vi.mocked(api.listSources).mockResolvedValue(WINGET_SOURCES);
+      const searchSpy = vi
+        .spyOn(api, "searchPackages")
+        .mockResolvedValue(makeSearchResult({ hits: [git], truncated: false }));
+      vi.spyOn(api, "listInstalled").mockResolvedValue([]);
+      vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+
+      renderWithProviders(<DiscoverPage />);
+
+      // The filter appears once the provider reports >= 2 sources.
+      const select = (await screen.findByLabelText("Источник")) as HTMLSelectElement;
+      expect(Array.from(select.options).map((option) => [option.value, option.textContent])).toEqual([
+        ["", "Все источники"],
+        ["winget", "winget"],
+        ["msstore", "msstore"],
+      ]);
+      expect(select.value).toBe("");
+      expect(api.listSources).toHaveBeenCalledWith("winget");
+
+      const input = screen.getByRole("textbox", { name: "Поиск по каталогу" });
+      fireEvent.change(input, { target: { value: "git" } });
+      await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1), { timeout: 2000 });
+      expect(searchSpy).toHaveBeenLastCalledWith({
+        provider: "winget",
+        query: { text: "git", sources: null, limit: 50, exact_id: false },
+      });
+      expect(await screen.findByText("Git")).toBeInTheDocument();
+
+      // Choosing `winget` restarts the search restricted to that source (no msstore).
+      fireEvent.change(select, { target: { value: "winget" } });
+      await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(2), { timeout: 2000 });
+      expect(searchSpy).toHaveBeenLastCalledWith({
+        provider: "winget",
+        query: { text: "git", sources: ["winget"], limit: 50, exact_id: false },
+      });
+
+      // "Все источники" goes back to sources: null.
+      fireEvent.change(select, { target: { value: "" } });
+      await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(3), { timeout: 2000 });
+      expect(searchSpy).toHaveBeenLastCalledWith({
+        provider: "winget",
+        query: { text: "git", sources: null, limit: 50, exact_id: false },
+      });
+
+      // Selecting another source triggers its own search.
+      fireEvent.change(select, { target: { value: "msstore" } });
+      await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(4), { timeout: 2000 });
+      expect(searchSpy).toHaveBeenLastCalledWith({
+        provider: "winget",
+        query: { text: "git", sources: ["msstore"], limit: 50, exact_id: false },
+      });
+      expect(select.value).toBe("msstore");
+    });
+
+    it("does not show the filter or break search when loading sources fails", async () => {
+      hydrateWingetProvider();
+      vi.mocked(api.listSources).mockRejectedValue({
+        code: "unavailable",
+        message: "source listing failed",
+        retryable: false,
+      });
+      const searchSpy = vi
+        .spyOn(api, "searchPackages")
+        .mockResolvedValue(makeSearchResult({ hits: [git], truncated: false }));
+      vi.spyOn(api, "listInstalled").mockResolvedValue([]);
+      vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+
+      renderWithProviders(<DiscoverPage />);
+      const input = screen.getByRole("textbox", { name: "Поиск по каталогу" });
+      fireEvent.change(input, { target: { value: "git" } });
+
+      await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1), { timeout: 2000 });
+      expect(searchSpy).toHaveBeenCalledWith({
+        provider: "winget",
+        query: { text: "git", sources: null, limit: 50, exact_id: false },
+      });
+      expect(await screen.findByText("Git")).toBeInTheDocument();
+      expect(screen.queryByLabelText("Источник")).not.toBeInTheDocument();
+      // No error banner from the failed source listing intrudes on the search results.
+      expect(screen.queryByText("Не удалось загрузить источники")).not.toBeInTheDocument();
+    });
+
+    it("hides the filter when the provider reports a single source", async () => {
+      hydrateWingetProvider();
+      vi.mocked(api.listSources).mockResolvedValue([
+        makeSource({ id: "winget", name: "winget", type: "Microsoft.PreIndexed.Package" }),
+      ]);
+      vi.spyOn(api, "listInstalled").mockResolvedValue([]);
+      vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+      renderWithProviders(<DiscoverPage />);
+
+      await waitFor(() => expect(api.listSources).toHaveBeenCalledWith("winget"));
+      expect(screen.queryByLabelText("Источник")).not.toBeInTheDocument();
+    });
+
+    it("resets the source selection when the provider changes", async () => {
+      hydrateWingetProvider();
+      vi.mocked(api.listSources).mockImplementation(async (provider) =>
+        provider === "winget"
+          ? WINGET_SOURCES
+          : [makeSource({ id: "fake", name: "fake", type: "fake" })],
+      );
+      const searchSpy = vi
+        .spyOn(api, "searchPackages")
+        .mockResolvedValue(makeSearchResult({ hits: [git], truncated: false }));
+      vi.spyOn(api, "listInstalled").mockResolvedValue([]);
+      vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+
+      renderWithProviders(<DiscoverPage />);
+      const select = await screen.findByLabelText("Источник");
+      fireEvent.change(select, { target: { value: "winget" } });
+      const input = screen.getByRole("textbox", { name: "Поиск по каталогу" });
+      fireEvent.change(input, { target: { value: "git" } });
+      await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1), { timeout: 2000 });
+      expect(searchSpy).toHaveBeenLastCalledWith({
+        provider: "winget",
+        query: { text: "git", sources: ["winget"], limit: 50, exact_id: false },
+      });
+
+      // Switching to a provider with a single source hides the filter and drops the old
+      // source selection: the search runs against all sources of the new provider.
+      act(() => {
+        useSessionStore.getState().hydrateFromSnapshot(
+          makeSnapshot({ seq: 2, providers: [makeProvider()] }),
+        );
+      });
+      await waitFor(() => expect(screen.queryByLabelText("Источник")).not.toBeInTheDocument());
+      await waitFor(() =>
+        expect(searchSpy).toHaveBeenLastCalledWith({
+          provider: "fake",
+          query: { text: "git", sources: null, limit: 50, exact_id: false },
+        }),
+      );
     });
   });
 });

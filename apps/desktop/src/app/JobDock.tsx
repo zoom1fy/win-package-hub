@@ -6,6 +6,7 @@ import { Spinner } from "../components/Spinner";
 import { cx } from "../lib/cx";
 import { formatPercent } from "../lib/format";
 import { useT } from "../lib/i18n";
+import { formatJobTitle } from "../lib/jobTitle";
 import { selectActiveJobs, useJobsStore } from "../stores/jobs";
 
 /** Bottom dock that surfaces active jobs on every page. */
@@ -22,6 +23,7 @@ export function JobDock() {
   if (!current) return null;
   const waiting = current.state === "waiting_for_elevation";
   const cancelling = current.state === "cancelling";
+  const displayTitle = formatJobTitle(current);
   const fraction = current.progress.fraction ?? null;
   const percent = fraction != null ? ` · ${formatPercent(fraction)}` : "";
   const statusText = waiting
@@ -44,7 +46,7 @@ export function JobDock() {
           </span>
         ) : null}
         <span className="job-dock__title">
-          {current.title}
+          {displayTitle}
           {percent}
         </span>
       </div>
@@ -52,7 +54,7 @@ export function JobDock() {
         <ProgressBar
           value={fraction}
           tone={cancelling || waiting ? "warning" : "accent"}
-          label={current.title}
+          label={displayTitle}
         />
       </div>
       <Button size="sm" variant="secondary" iconAfter="arrow-right" onClick={() => navigate("/activity")}>

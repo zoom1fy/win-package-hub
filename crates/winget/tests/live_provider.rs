@@ -125,6 +125,57 @@ async fn live_list_sources_maps_sources() {
 
 #[tokio::test]
 #[ignore = "requires installed winget and WINGUI_TEST_WINGET=1; copies WinMD next to the test executable"]
+async fn live_sources_trait_lists_at_least_three_sources() {
+    let Some(provider) = setup() else {
+        return;
+    };
+    // Call through the `PackageProvider` trait (not the inherent helper).
+    let sources = PackageProvider::sources(&provider)
+        .await
+        .expect("sources via trait");
+    println!("trait sources: {}", sources.len());
+    for source in &sources {
+        println!(
+            "  {} ({}) kind={} argument={:?} explicit={}",
+            source.name, source.id, source.kind, source.argument, source.explicit
+        );
+        assert!(!source.id.is_empty());
+        assert!(!source.name.is_empty());
+        assert!(!source.kind.is_empty());
+    }
+    assert!(
+        sources.len() >= 3,
+        "expected at least 3 configured winget sources, got {}: {:?}",
+        sources.len(),
+        sources
+            .iter()
+            .map(|source| source.name.as_str())
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        sources.iter().any(|source| source.name == "winget"),
+        "expected the default `winget` source, got {:?}",
+        sources
+            .iter()
+            .map(|source| source.name.as_str())
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        sources
+            .iter()
+            .any(|source| source.name == "msstore" || source.name == "winget-font"),
+        "expected additional configured sources besides `winget`"
+    );
+    // The inherent helper and the trait method return the same read-only listing.
+    let inherent = provider
+        .list_sources()
+        .await
+        .expect("inherent list_sources");
+    assert_eq!(inherent, sources);
+}
+
+#[tokio::test]
+#[ignore = "requires installed winget and WINGUI_TEST_WINGET=1; copies WinMD next to the test executable"]
 async fn live_search_git_returns_hits_and_truncated() {
     let Some(provider) = setup() else {
         return;

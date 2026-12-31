@@ -18,7 +18,8 @@ use crate::ipc::{
     DiagnosticsDto, ExportDiagnosticsResultDto, FrontendErrorDto, HelperStateDto, HistoryPageDto,
     HistoryQueryDto, InstalledPackageDto, JobSnapshotDto, ListInstalledRequestDto,
     ListUpgradesRequestDto, PackageDetailsDto, PackageRefDto, ProviderStatusDto, SearchRequestDto,
-    SearchResultDto, SettingsDto, SubmitRequestDto, SubmitResultDto, UpgradeCandidateDto,
+    SearchResultDto, SettingsDto, SourceInfoDto, SubmitRequestDto, SubmitResultDto,
+    UpgradeCandidateDto,
 };
 use crate::state::DesktopState;
 
@@ -215,6 +216,28 @@ pub async fn list_upgrades(
     req: ListUpgradesRequestDto,
 ) -> Result<Vec<UpgradeCandidateDto>, ApiError> {
     list_upgrades_impl(state.service(), req).await
+}
+
+/// Lists the configured package sources of one provider (read-only).
+///
+/// The returned `name` values are the ones accepted by `SearchQueryDto.sources`. Unknown
+/// providers yield `provider_not_found`; malformed provider ids yield `invalid_request`.
+pub async fn list_sources_impl(
+    svc: &AppService,
+    provider: &str,
+) -> Result<Vec<SourceInfoDto>, ApiError> {
+    let provider = parse_provider_id(provider)?;
+    let sources = svc.list_sources(&provider).await?;
+    Ok(sources.into_iter().map(Into::into).collect())
+}
+
+/// Lists the configured package sources of `provider` (read-only).
+#[tauri::command]
+pub async fn list_sources(
+    state: State<'_, DesktopState>,
+    provider: String,
+) -> Result<Vec<SourceInfoDto>, ApiError> {
+    list_sources_impl(state.service(), &provider).await
 }
 
 /// Runs the provider health check and caches/publishes the result (`ProviderStatusChanged`).
@@ -637,6 +660,24 @@ mod tests {
         assert_eq!(snapshot.settings, get_settings_impl(&svc));
         assert!(list_jobs_impl(&svc).is_empty());
         assert!(list_batches_impl(&svc).is_empty());
+    }
+
+    #[tokio::test]
+    async fn list_sources_impl_reads_fake_source() {
+        let dir = wingui_testkit::tempdir();
+        let svc = crate::bootstrap::create_service(dir.path(), crate::bootstrap::RuntimeMode::Fake)
+            .unwrap();
+        let sources = list_sources_impl(&svc, "fake").await.unwrap();
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].id, "fake");
+        assert_eq!(sources[0].name, "fake");
+        assert_eq!(sources[0].kind, "fake");
+        assert!(!sources[0].explicit);
+
+        let unknown = list_sources_impl(&svc, "missing").await.unwrap_err();
+        assert_eq!(unknown.code, "provider_not_found");
+        let invalid = list_sources_impl(&svc, "bad provider!").await.unwrap_err();
+        assert_eq!(invalid.code, "invalid_request");
     }
 
     #[test]

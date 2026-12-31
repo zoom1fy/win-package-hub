@@ -2,6 +2,7 @@ import type { JobSnapshotDto } from "../../bindings";
 import { Button, type ButtonSize, type ButtonVariant } from "../../components/Button";
 import { settle, toastError, toastSuccess } from "../../lib/feedback";
 import { useT } from "../../lib/i18n";
+import { formatJobTitle } from "../../lib/jobTitle";
 import {
   useAgreementsRetry,
   useCancelJobMutation,
@@ -24,7 +25,7 @@ export function CancelJobButton({ job, size = "sm" }: { job: JobSnapshotDto; siz
       loading={cancel.isPending}
       onClick={() =>
         settle(cancel.mutateAsync(job.id), {
-          onSuccess: () => toastSuccess(t("activity.cancelRequested"), job.title),
+          onSuccess: () => toastSuccess(t("activity.cancelRequested"), formatJobTitle(job)),
           onError: (error) => toastError(error, t("activity.cancelError")),
         })
       }
@@ -49,7 +50,7 @@ export function RetryJobButton({ job, size = "sm" }: { job: JobSnapshotDto; size
           onSuccess: (result) =>
             toastSuccess(
               result.deduplicated ? t("install.dedup") : t("activity.retrySuccess"),
-              result.job.title,
+              formatJobTitle(result.job),
             ),
           onError: (error) => toastError(error, t("activity.retryError")),
         })
@@ -85,7 +86,7 @@ export function ElevatedRetryButton({ job, size = "sm" }: { job: JobSnapshotDto;
           onSuccess: (result) =>
             toastSuccess(
               result.deduplicated ? t("install.dedup") : t("activity.elevatedRetry.success"),
-              result.job.title,
+              formatJobTitle(result.job),
             ),
           onError: (error) => toastError(error, t("activity.elevatedRetry.error")),
         })
@@ -124,7 +125,7 @@ export function AgreementsRetryButton({
           onSuccess: (result) =>
             toastSuccess(
               result.deduplicated ? t("install.dedup") : t("activity.agreementsRetry.success"),
-              result.job.title,
+              formatJobTitle(result.job),
             ),
           onError: (error) => toastError(error, t("activity.agreementsRetry.error")),
         })

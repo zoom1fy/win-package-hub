@@ -80,6 +80,10 @@ function ProviderSummary() {
           ? t("provider.unavailable")
           : t("provider.checking");
   const name = providerDisplayName(provider);
+  // The sidebar is narrow: show the short provider id for winget instead of truncating
+  // "Windows Package Manager"; the full name stays in the tooltip and aria-label.
+  const shortName =
+    provider.id === "winget" || name === "Windows Package Manager" ? "winget" : name;
   const version = providerVersion(provider);
   const tooltip =
     status.state === "degraded" || status.state === "unavailable"
@@ -95,7 +99,9 @@ function ProviderSummary() {
     >
       <StatusDot tone={tone} pulse={status.state === "checking"} />
       <span className="provider-card__text">
-        <span className="provider-card__name">{name}</span>
+        <span className="provider-card__name" title={name}>
+          {shortName}
+        </span>
         <span className="provider-card__meta">
           {stateLabel}
           {version ? ` · ${version}` : ""}

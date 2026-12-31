@@ -6,6 +6,7 @@ import { settle, toastError, toastSuccess } from "../../lib/feedback";
 import { formatBytes, formatPercent } from "../../lib/format";
 import { useT } from "../../lib/i18n";
 import { canCancelJob, jobPhaseLabel } from "../../lib/jobLabels";
+import { formatJobTitle } from "../../lib/jobTitle";
 import { useCancelJobMutation } from "../../lib/mutations";
 import { isTerminalJobState } from "../../stores/jobs";
 import { useOpenJobInActivity } from "./useOpenJobInActivity";
@@ -22,7 +23,8 @@ export function ActiveJobInline({ job, compact = false }: ActiveJobInlineProps) 
   const openJob = useOpenJobInActivity();
   const cancel = useCancelJobMutation();
   const fraction = job.progress.fraction ?? null;
-  const phase = jobPhaseLabel(t, job.progress.phase);
+  const displayTitle = formatJobTitle(job);
+  const phase = jobPhaseLabel(t, job.progress.phase, job.action);
   const bytes =
     job.progress.bytes != null && job.progress.total != null
       ? `${formatBytes(job.progress.bytes)} / ${formatBytes(job.progress.total)}`
@@ -42,13 +44,13 @@ export function ActiveJobInline({ job, compact = false }: ActiveJobInlineProps) 
     <div className={compact ? "active-job active-job--compact" : "active-job"}>
       <div className="active-job__head">
         <JobStateBadge state={job.state} />
-        <span className="active-job__title">{job.title}</span>
+        <span className="active-job__title">{displayTitle}</span>
         {fraction != null ? <span className="active-job__percent">{formatPercent(fraction)}</span> : null}
       </div>
       <ProgressBar
         value={fraction}
         tone={job.state === "cancelling" || waiting ? "warning" : "accent"}
-        label={job.title}
+        label={displayTitle}
       />
       {subParts.length > 0 ? <div className="active-job__sub">{subParts.join(" · ")}</div> : null}
       <div className="active-job__actions">

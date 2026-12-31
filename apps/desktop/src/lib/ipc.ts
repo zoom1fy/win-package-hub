@@ -27,6 +27,7 @@ import type {
   SearchRequestDto,
   SearchResultDto,
   SettingsDto,
+  SourceInfoDto,
   SubmitRequestDto,
   SubmitResultDto,
   UpgradeCandidateDto,
@@ -117,6 +118,8 @@ export const api = {
     unwrap(commands.listInstalled(req)),
   listUpgrades: (req: ListUpgradesRequestDto): Promise<UpgradeCandidateDto[]> =>
     unwrap(commands.listUpgrades(req)),
+  listSources: (provider: string): Promise<SourceInfoDto[]> =>
+    unwrap(commands.listSources(provider)),
   refreshProviderStatus: (provider: string): Promise<ProviderStatusDto> =>
     unwrap(commands.refreshProviderStatus(provider)),
   helperStop: (): Promise<HelperStateDto> => unwrap(commands.helperStop()),

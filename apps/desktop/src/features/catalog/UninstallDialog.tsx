@@ -5,6 +5,7 @@ import { Modal } from "../../components/Modal";
 import { toastError, toastSuccess } from "../../lib/feedback";
 import { formatVersion, isLocalWingetRecord } from "../../lib/format";
 import { useT } from "../../lib/i18n";
+import { formatJobTitle } from "../../lib/jobTitle";
 import { useSubmitJobMutation } from "../../lib/mutations";
 import { buildUninstallRequest } from "../../lib/requests";
 
@@ -32,7 +33,7 @@ export function UninstallDialog({ pkg, onClose }: UninstallDialogProps) {
   const submit = () => {
     mutation.mutate(buildUninstallRequest(pkg), {
       onSuccess: (result) => {
-        toastSuccess(t("uninstall.success"), result.job.title);
+        toastSuccess(t("uninstall.success"), formatJobTitle(result.job));
         onClose();
       },
       onError: (error) => toastError(error, t("uninstall.error")),

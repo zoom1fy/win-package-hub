@@ -8,7 +8,9 @@ export const queryKeys = {
   settings: () => ["settings"] as const,
   installed: (provider: string | null) => ["installed", provider] as const,
   upgrades: (provider: string | null) => ["upgrades", provider] as const,
-  search: (provider: string, text: string) => ["search", provider, text] as const,
+  sources: (provider: string | null) => ["sources", provider] as const,
+  search: (provider: string, text: string, sources: readonly string[] | null = null) =>
+    ["search", provider, text, sources ?? null] as const,
   details: (provider: string, packageKey: string) => ["details", provider, packageKey] as const,
   history: (filters?: unknown) => ["history", filters ?? null] as const,
   jobLog: (jobId: string) => ["jobLog", jobId] as const,

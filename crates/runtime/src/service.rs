@@ -26,7 +26,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use wingui_core::{
     BatchId, InstalledPackage, JobId, PackageDetails, PackageProvider, PackageRef, ProviderId,
-    ProviderStatus, SearchQuery, SearchResult, UpgradeCandidate,
+    ProviderStatus, SearchQuery, SearchResult, SourceInfo, UpgradeCandidate,
 };
 
 use crate::elevation::{
@@ -604,6 +604,15 @@ impl AppService {
         package.validate()?;
         let provider = self.inner.registry.get(&package.provider)?;
         Ok(provider.details(package).await?)
+    }
+
+    /// Lists the configured package sources of a provider (read-only, not cached).
+    ///
+    /// Unknown provider ids yield [`AppError::ProviderNotFound`]; provider failures are
+    /// wrapped in [`AppError::Provider`].
+    pub async fn list_sources(&self, provider: &ProviderId) -> Result<Vec<SourceInfo>, AppError> {
+        let provider = self.inner.registry.get(provider)?;
+        Ok(provider.sources().await?)
     }
 
     /// Installed packages across all providers (cached; `force` bypasses the cache).

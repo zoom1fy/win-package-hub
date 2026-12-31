@@ -44,7 +44,7 @@ describe("HistoryList error actions", () => {
 
     renderWithProviders(<HistoryList />, { withRouter: false });
 
-    const installTitle = await screen.findByText("Install Git.Git");
+    const installTitle = await screen.findByText("Установка Git.Git");
     await user.click(installTitle.closest("button") as HTMLButtonElement);
     const retryButton = await screen.findByRole("button", {
       name: "Повторить от имени администратора",
@@ -64,7 +64,7 @@ describe("HistoryList error actions", () => {
       title: "Операция отправлена с правами администратора",
     });
 
-    const lostTitle = screen.getByText("Upgrade Mozilla.Firefox");
+    const lostTitle = screen.getByText("Обновление Mozilla.Firefox");
     await user.click(lostTitle.closest("button") as HTMLButtonElement);
     const lostRow = lostTitle.closest("li") as HTMLElement;
     expect(
@@ -101,6 +101,7 @@ describe("HistoryList error actions", () => {
       id: "hist-agreements-source",
       action: "install",
       title: "Install Store App",
+      target: null,
       state: "failed",
       execution: "local",
       error: {
@@ -117,7 +118,7 @@ describe("HistoryList error actions", () => {
 
     renderWithProviders(<HistoryList />, { withRouter: false });
 
-    const packageTitle = await screen.findByText("Upgrade 7zip.7zip");
+    const packageTitle = await screen.findByText("Обновление 7zip.7zip");
     await user.click(packageTitle.closest("button") as HTMLButtonElement);
     const retryButton = await screen.findByRole("button", {
       name: "Повторить с принятием соглашений",
@@ -138,7 +139,7 @@ describe("HistoryList error actions", () => {
       title: "Операция отправлена с принятыми условиями",
     });
 
-    const sourceTitle = screen.getByText("Install Store App");
+    const sourceTitle = screen.getByText("Установка Store App");
     await user.click(sourceTitle.closest("button") as HTMLButtonElement);
     const sourceRow = sourceTitle.closest("li") as HTMLElement;
     expect(

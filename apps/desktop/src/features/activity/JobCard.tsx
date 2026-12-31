@@ -15,6 +15,7 @@ import {
   jobActionLabel,
   jobPhaseLabel,
 } from "../../lib/jobLabels";
+import { formatJobTitle } from "../../lib/jobTitle";
 import { agreementsKind, canAgreementsRetry, canElevatedRetry } from "../../lib/requests";
 import { isHelperLostJob, isTerminalJobState, jobStateKind } from "../../stores/jobs";
 import { useUiStore } from "../../stores/ui";
@@ -48,7 +49,8 @@ export function JobCard({ job, nested = false, showDetails = false }: JobCardPro
   const kind = jobStateKind(job.state);
   const waitingForElevation = kind === "waiting_for_elevation";
   const fraction = job.progress.fraction ?? null;
-  const phaseLabel = jobPhaseLabel(t, job.progress.phase);
+  const displayTitle = formatJobTitle(job);
+  const phaseLabel = jobPhaseLabel(t, job.progress.phase, job.action);
   const progressText = job.progress.message ?? phaseLabel ?? null;
   const bytesText =
     job.progress.bytes != null && job.progress.total != null
@@ -104,7 +106,7 @@ export function JobCard({ job, nested = false, showDetails = false }: JobCardPro
         active && "job-card--active",
         waitingForElevation && "job-card--waiting-elevation",
       )}
-      aria-label={job.title}
+      aria-label={displayTitle}
       data-job-id={job.id}
     >
       <header className="job-card__header">
@@ -113,7 +115,7 @@ export function JobCard({ job, nested = false, showDetails = false }: JobCardPro
         </span>
         <div className="job-card__heading">
           <div className="job-card__title-line">
-            <span className="job-card__title">{job.title}</span>
+            <span className="job-card__title">{displayTitle}</span>
             <JobStateBadge state={job.state} />
             {job.execution === "elevated" ? (
               <Badge tone="warning" icon="shield">
@@ -158,7 +160,7 @@ export function JobCard({ job, nested = false, showDetails = false }: JobCardPro
       {showProgress ? (
         <div className="job-card__progress">
           <div className="job-card__progress-line">
-            <ProgressBar value={fraction} tone={progressTone} size="md" label={job.title} />
+            <ProgressBar value={fraction} tone={progressTone} size="md" label={displayTitle} />
             {fraction != null ? (
               <span className="job-card__percent">{formatPercent(fraction)}</span>
             ) : null}

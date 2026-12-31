@@ -7,7 +7,7 @@ import { queryKeys } from "../lib/queryClient";
 import { useJobsStore } from "../stores/jobs";
 import { useSessionStore } from "../stores/session";
 import { useUiStore } from "../stores/ui";
-import { makeInstalled, makeJob, makeSnapshot, makeUpgrade } from "../test/fixtures";
+import { fakeRef, makeInstalled, makeJob, makeSnapshot, makeUpgrade } from "../test/fixtures";
 import { renderWithProviders } from "../test/render";
 import { HelperLostBanner } from "./HelperLostBanner";
 
@@ -51,8 +51,9 @@ describe("HelperLostBanner", () => {
     const banner = screen.getByRole("alert");
     expect(within(banner).getByText("Связь с помощником потеряна")).toBeInTheDocument();
     expect(
-      within(banner).getByText(/Операция «Install Git\.Git» могла прерваться — проверьте установленные пакеты/),
+      within(banner).getByText(/Операция «Установка Git\.Git» могла прерваться — проверьте установленные пакеты/),
     ).toBeInTheDocument();
+    expect(within(banner).queryByText(/Install Git\.Git/)).not.toBeInTheDocument();
     expect(within(banner).getByRole("button", { name: "Обновить списки" })).toBeInTheDocument();
     expect(within(banner).getByRole("button", { name: "Перезапустить помощника" })).toBeInTheDocument();
     expect(within(banner).getByRole("button", { name: "Скрыть" })).toBeInTheDocument();
@@ -69,10 +70,19 @@ describe("HelperLostBanner", () => {
 
     // A new helper_lost job shows the banner again.
     act(() => {
-      useJobsStore.getState().upsertJob(makeLostJob({ id: "job-lost-2", title: "Upgrade Firefox" }));
+      useJobsStore.getState().upsertJob(
+        makeLostJob({
+          id: "job-lost-2",
+          action: "upgrade",
+          title: "Upgrade Firefox",
+          target: fakeRef("Firefox"),
+        }),
+      );
     });
     const banner = screen.getByRole("alert");
-    expect(within(banner).getByText(/Операция «Upgrade Firefox» могла прерваться/)).toBeInTheDocument();
+    expect(
+      within(banner).getByText(/Операция «Обновление Firefox» могла прерваться/),
+    ).toBeInTheDocument();
   });
 
   it("refreshes installed and upgrades lists ignoring the cache", async () => {

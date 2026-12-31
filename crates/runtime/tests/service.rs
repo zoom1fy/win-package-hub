@@ -207,6 +207,40 @@ async fn search_and_details_are_proxied_to_the_provider() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn sources_are_proxied_to_the_provider() {
+    let app = TestApp::start_demo().await;
+
+    let sources = app.service.list_sources(&fake_id()).await.unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].id, "fake");
+    assert_eq!(sources[0].name, "fake");
+    assert_eq!(sources[0].kind, "fake");
+    assert_eq!(sources[0].argument, None);
+    assert!(!sources[0].explicit);
+
+    // The reported source name is accepted by search as a source filter.
+    let filtered = app
+        .service
+        .search(&fake_id(), SearchQuery::new("git").with_sources(["fake"]))
+        .await
+        .unwrap();
+    assert_eq!(filtered.hits.len(), 1);
+    assert_eq!(filtered.hits[0].package.id, "Git.Git");
+    let missing = app
+        .service
+        .search(&fake_id(), SearchQuery::new("git").with_sources(["winget"]))
+        .await
+        .unwrap();
+    assert!(missing.hits.is_empty());
+
+    // Unknown providers yield ProviderNotFound.
+    let unknown = ProviderId::new("nope").unwrap();
+    let error = app.service.list_sources(&unknown).await.unwrap_err();
+    assert!(matches!(error, AppError::ProviderNotFound(_)), "{error:?}");
+    assert_eq!(error.code(), "provider_not_found");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn shutdown_marks_active_jobs_interrupted_and_stops_workers() {
     let app = TestApp::start_demo().await;
     app.fake.hang_next();
@@ -582,7 +616,21 @@ async fn update_settings_prunes_old_history_and_logs_but_never_touches_active_jo
     let active = service.submit(install("Active.Package")).await.unwrap().job;
     wait_job_state(&service, active.id, JobState::Running).await;
     let active_log = logs.job_log_path(&active.id);
-    assert!(active_log.exists());
+    // The worker may mark the job Running slightly before the provider's first log
+    // line is flushed to disk, so wait for the active log to exist and contain it.
+    let log_ready = wait_until(Duration::from_secs(10), || async {
+        active_log.exists()
+            && service
+                .get_job_log(active.id, None)
+                .await
+                .map(|text| text.contains("job started"))
+                .unwrap_or(false)
+    })
+    .await;
+    assert!(
+        log_ready,
+        "active job log did not receive 'job started' in time"
+    );
     make_log_old(&active_log, 10);
     let active_log_before = service.get_job_log(active.id, None).await.unwrap();
     assert!(active_log_before.contains("job started"));
