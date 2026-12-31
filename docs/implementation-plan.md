@@ -166,7 +166,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 
 ## Фаза 2. Winget: чтение и онбординг
 
-### T2.1. `winget` provider (read side) — `[~]`
+### T2.1. `winget` provider (read side) — `[x]`
 - **Зависимости:** T1.1, T0.2.
 - **Задача:** на базе PoC реализовать `WingetProvider`: COM-актор (MTA-поток, очередь
   команд, таймауты), `status()` (версия, источники, health, минимальная версия),
@@ -377,4 +377,5 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 | 2026-12-31 | T0.4 | proto 29 + platform-win 14 + helper 12 tests passed; clippy/fmt ok; manifest requireAdministrator в exe; UAC-смоук manual (T4.4) | 3559e54 |
 | 2026-12-31 | T0.2 | winget COM read PoC: version/sources/search/installed/upgrades работают; live-тест ok; WinMD обязателен рядом с exe; 8 unit + live; clippy/fmt ok | 578657f |
 | 2026-12-31 | T1.2 | runtime 23 unit + 62 integration + 2 doc; testkit 3 unit + 5 integration + 1 doc — всё ok; clippy/fmt ok | e4e87f4 |
-| 2026-12-31 | T0.3 | мутации COM: install→uninstall ripgrep (user scope) ok, отмена на Downloading (1000/1500 мс) → Cancelled, чтения во время install отвечают; 20 unit + doc; тестовый пакет удалён, следов нет; clippy/fmt ok | см. `feat(winget-mutations)` |
+| 2026-12-31 | T0.3 | мутации COM: install→uninstall ripgrep (user scope) ok, отмена на Downloading (1000/1500 мс) → Cancelled, чтения во время install отвечают; 20 unit + doc; тестовый пакет удалён, следов нет; clippy/fmt ok | d185837 |
+| 2026-12-31 | T2.1 | WingetProvider read: 46 unit + 7 live passed (status Ready 1.30.320, search git 5 hits, details Git.Git 81 версий, installed 272, upgrades 33); ARP-ids не проходят PackageRef::validate — вопрос к T2.2/T3.1; clippy/fmt ok | см. `feat(winget-provider)` |

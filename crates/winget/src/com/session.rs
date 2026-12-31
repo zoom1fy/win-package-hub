@@ -5,19 +5,22 @@ use super::bindings::{
     CreateCompositePackageCatalogOptions, FindPackagesOptions, FindPackagesResult,
     FindPackagesResultStatus, IConnectResult2, IFindPackagesResult2, IPackageCatalogInfo2,
     IPackageCatalogInfo3, IPackageCatalogReference3, IPackageManager7, IPackageVersionInfo3,
-    LocalPackageCatalog, PackageCatalog, PackageCatalogReference, PackageCatalogTrustLevel,
-    PackageFieldMatchOption, PackageManager, PackageMatchField, PackageMatchFilter,
+    IPackageVersionInfo4, InstallOptions, LocalPackageCatalog, PackageCatalog,
+    PackageCatalogReference, PackageCatalogTrustLevel, PackageFieldMatchOption,
+    PackageInstallerType, PackageManager, PackageMatchField, PackageMatchFilter, PackageVersionId,
     PackageVersionInfo,
 };
 use super::classes::{
     activate, CLSID_CREATE_COMPOSITE_PACKAGE_CATALOG_OPTIONS, CLSID_FIND_PACKAGES_OPTIONS,
-    CLSID_PACKAGE_MANAGER, CLSID_PACKAGE_MATCH_FILTER,
+    CLSID_INSTALL_OPTIONS, CLSID_PACKAGE_MANAGER, CLSID_PACKAGE_MATCH_FILTER,
 };
+use super::mutate::find_exact_in_catalog;
 use super::util::{
     check, connect_status_name, find_status_name, non_empty, nullable, vector_items,
 };
 use crate::dto::{
-    InstalledHit, ListResult, PackageHit, SourceAgreement, SourceInfo, SourceOrigin, UpgradeHit,
+    InstalledHit, ListResult, PackageDetailsHit, PackageHit, SearchOptions, SourceAgreement,
+    SourceInfo, SourceOrigin, UpgradeHit,
 };
 use crate::error::WingetError;
 use std::collections::HashMap;
@@ -35,6 +38,9 @@ pub(crate) struct ComSession {
     sources: Option<Vec<SourceEntry>>,
     /// Composite catalog used by `search` (remote packages correlated with installed info).
     search_catalog: Option<PackageCatalog>,
+    /// Composite search catalogs restricted to an explicit set of sources, keyed by the
+    /// sorted source ids joined with `\u{1f}`.
+    scoped_search_catalogs: HashMap<String, PackageCatalog>,
     /// Composite catalog used by `installed`/`upgrades` (installed packages correlated with
     /// remote packages); falls back to the raw installed catalog when no remote source is usable.
     local_catalog: Option<PackageCatalog>,
@@ -57,6 +63,7 @@ impl ComSession {
             manager,
             sources: None,
             search_catalog: None,
+            scoped_search_catalogs: HashMap::new(),
             local_catalog: None,
             source_catalogs: HashMap::new(),
             local_catalogs_by_source: HashMap::new(),
@@ -150,13 +157,25 @@ impl ComSession {
 
     /// Searches available packages across usable default remote sources.
     ///
-    /// Uses a composite catalog with `RemotePackagesFromAllCatalogs`, so matches carry
-    /// installed information (`installed_version`, `update_available`). `limit == 0` means
-    /// unlimited (`ResultLimit = 0`).
-    pub(crate) fn search(
+    /// With default [`SearchOptions`] uses a composite catalog with
+    /// `RemotePackagesFromAllCatalogs`, so matches carry installed information
+    /// (`installed_version`, `update_available`). `limit == 0` means unlimited
+    /// (`ResultLimit = 0`).
+    ///
+    /// * `options.exact_id` switches the selector to `PackageMatchField::Id` +
+    ///   `PackageFieldMatchOption::Equals` (case-sensitive at the winget server).
+    /// * `options.sources` restricts the search to the listed sources (resolved by id or
+    ///   display name, case-insensitively). A composite catalog is built from exactly
+    ///   those sources, so results need no post-filtering; explicit sources and sources
+    ///   whose agreements were not accepted can be searched when named explicitly (the
+    ///   latter fails in `Connect` with `CatalogConnect`/`SourceAgreementsNotAccepted`).
+    ///   Unknown sources fail with [`WingetError::SourceNotFound`]. The composite catalog
+    ///   is cached per source set for the lifetime of the session.
+    pub(crate) fn search_with_options(
         &mut self,
         query: &str,
         limit: u32,
+        options: &SearchOptions,
     ) -> Result<ListResult<PackageHit>, WingetError> {
         if query.trim().is_empty() {
             return Err(WingetError::InvalidArgument(
@@ -164,17 +183,21 @@ impl ComSession {
             ));
         }
 
-        let options = create_find_options(limit)?;
-        let filter = create_filter(
-            PackageMatchField::CatalogDefault,
-            PackageFieldMatchOption::ContainsCaseInsensitive,
-            query,
-        )?;
-        let selectors = check("FindPackagesOptions.Selectors", options.Selectors())?;
+        let find_options = create_find_options(limit)?;
+        let (field, match_option) = if options.exact_id {
+            (PackageMatchField::Id, PackageFieldMatchOption::Equals)
+        } else {
+            (
+                PackageMatchField::CatalogDefault,
+                PackageFieldMatchOption::ContainsCaseInsensitive,
+            )
+        };
+        let filter = create_filter(field, match_option, query)?;
+        let selectors = check("FindPackagesOptions.Selectors", find_options.Selectors())?;
         check("Selectors.Append", selectors.Append(&filter))?;
 
-        let catalog = self.ensure_search_catalog()?;
-        let result = run_find(catalog, &options)?;
+        let catalog = self.search_catalog_for(options.sources.as_deref())?;
+        let result = run_find(&catalog, &find_options)?;
         let (limit_exceeded, packages) = collect_matches(&result)?;
         let mut items = Vec::with_capacity(packages.len());
         for package in &packages {
@@ -184,6 +207,75 @@ impl ComSession {
             items,
             limit_exceeded,
         })
+    }
+
+    /// Returns the catalog used by `search_with_options`: the cached default composite
+    /// catalog, or a cached composite catalog restricted to the requested sources.
+    fn search_catalog_for(
+        &mut self,
+        sources: Option<&[String]>,
+    ) -> Result<PackageCatalog, WingetError> {
+        let Some(sources) = sources else {
+            return Ok(self.ensure_search_catalog()?.clone());
+        };
+        if sources.is_empty() {
+            return Err(WingetError::InvalidArgument(
+                "search sources must not be empty",
+            ));
+        }
+        let mut refs = Vec::with_capacity(sources.len());
+        let mut ids: Vec<String> = Vec::with_capacity(sources.len());
+        for source in sources {
+            let (reference, info) = self.find_source_entry(source)?;
+            if !ids.contains(&info.id) {
+                ids.push(info.id.clone());
+                refs.push(reference);
+            }
+        }
+        let key = ids.join("\u{1f}");
+        if let Some(catalog) = self.scoped_search_catalogs.get(&key) {
+            return Ok(catalog.clone());
+        }
+        let catalog = self.connect_composite(
+            &refs,
+            CompositeSearchBehavior::RemotePackagesFromAllCatalogs,
+        )?;
+        self.scoped_search_catalogs.insert(key, catalog.clone());
+        Ok(catalog)
+    }
+
+    /// Returns detailed information about one package by exact id.
+    ///
+    /// * `source` — optional source id/display name (resolved like mutations); `None`
+    ///   searches the composite catalog of default usable remote sources.
+    /// * The package is resolved with [`find_exact_in_catalog`] (same rule as
+    ///   `install`/`uninstall`/`upgrade`: case-sensitive first, then case-insensitive).
+    /// * Metadata, tags, icons and installer kinds are best-effort: missing
+    ///   `IPackageVersionInfo4` support or metadata errors leave those fields empty while
+    ///   `id`, `name`, source and versions are still returned.
+    pub(crate) fn details(
+        &mut self,
+        id: &str,
+        source: Option<&str>,
+    ) -> Result<PackageDetailsHit, WingetError> {
+        let id = id.trim();
+        if id.is_empty() {
+            return Err(WingetError::InvalidArgument("package id must not be empty"));
+        }
+        let (catalog, fallback_source) = match source {
+            Some(source) => {
+                let (catalog, info) = self.ensure_source_catalog(source)?;
+                (catalog, Some(info))
+            }
+            None => (self.ensure_search_catalog()?.clone(), None),
+        };
+        let Some(package) = find_exact_in_catalog(&catalog, id)? else {
+            return Err(WingetError::PackageNotFound {
+                id: id.to_owned(),
+                requested_source: source.map(str::to_owned),
+            });
+        };
+        map_details_hit(&package, fallback_source.as_ref())
     }
 
     /// Lists installed packages with correlation to available remote packages.
@@ -622,4 +714,209 @@ fn map_upgrade_hit(package: &CatalogPackage) -> Result<UpgradeHit, WingetError> 
         source_id,
         source_name,
     })
+}
+
+/// Metadata extracted from `ICatalogPackageMetadata` for a package version.
+#[derive(Default)]
+struct DetailsMetadata {
+    publisher: Option<String>,
+    description: Option<String>,
+    homepage: Option<String>,
+    license: Option<String>,
+    license_url: Option<String>,
+    tags: Vec<String>,
+    icon_url: Option<String>,
+}
+
+fn map_details_hit(
+    package: &CatalogPackage,
+    fallback_source: Option<&SourceInfo>,
+) -> Result<PackageDetailsHit, WingetError> {
+    let id = check("CatalogPackage.Id", package.Id())?;
+    let name = check("CatalogPackage.Name", package.Name())?;
+    let default_version = nullable(
+        "CatalogPackage.DefaultInstallVersion",
+        package.DefaultInstallVersion(),
+    )?;
+
+    let version_vector = check(
+        "CatalogPackage.AvailableVersions",
+        package.AvailableVersions(),
+    )?;
+    let version_ids = vector_items(&version_vector, "AvailableVersions")?;
+    let mut versions = Vec::with_capacity(version_ids.len());
+    for version_id in &version_ids {
+        if let Some(version) = non_empty(check("PackageVersionId.Version", version_id.Version())?) {
+            versions.push(version);
+        }
+    }
+
+    let latest_version = default_version
+        .as_ref()
+        .and_then(|version| version.Version().ok())
+        .and_then(non_empty);
+
+    let (source_id, source_name) = match default_version.as_ref().and_then(version_catalog) {
+        Some((source_id, source_name)) if !source_name.is_empty() => (source_id, source_name),
+        _ => match fallback_source {
+            Some(info) => (info.id.clone(), info.name.clone()),
+            None => (String::new(), String::new()),
+        },
+    };
+
+    let metadata = fetch_details_metadata(default_version.as_ref(), package, &version_ids);
+    let publisher = metadata
+        .publisher
+        .or_else(|| default_version.as_ref().and_then(version_publisher));
+    let installer_types = collect_installer_types(default_version.as_ref(), package, &version_ids);
+
+    Ok(PackageDetailsHit {
+        id,
+        name,
+        source_id,
+        source_name,
+        publisher,
+        description: metadata.description,
+        homepage: metadata.homepage,
+        license: metadata.license,
+        license_url: metadata.license_url,
+        latest_version,
+        versions,
+        installer_types,
+        tags: metadata.tags,
+        icon_url: metadata.icon_url,
+    })
+}
+
+fn metadata_version(
+    default_version: Option<&PackageVersionInfo>,
+    package: &CatalogPackage,
+    version_ids: &[PackageVersionId],
+) -> Option<PackageVersionInfo> {
+    if let Some(version) = default_version {
+        return Some(version.clone());
+    }
+    let first = version_ids.first()?;
+    package.GetPackageVersionInfo(first).ok()
+}
+
+fn fetch_details_metadata(
+    default_version: Option<&PackageVersionInfo>,
+    package: &CatalogPackage,
+    version_ids: &[PackageVersionId],
+) -> DetailsMetadata {
+    // Metadata is best-effort enrichment: older servers without IPackageVersionInfo4 or a
+    // failing metadata call must not fail the whole details lookup.
+    let Some(version) = metadata_version(default_version, package, version_ids) else {
+        return DetailsMetadata::default();
+    };
+    let Ok(version4) = version.cast::<IPackageVersionInfo4>() else {
+        return DetailsMetadata::default();
+    };
+    let metadata = match version4.GetCatalogPackageMetadata() {
+        Ok(metadata) => metadata,
+        Err(_) => match version4.GetCatalogPackageMetadata2("en-US") {
+            Ok(metadata) => metadata,
+            Err(_) => return DetailsMetadata::default(),
+        },
+    };
+    let mut out = DetailsMetadata {
+        publisher: metadata.Publisher().ok().and_then(non_empty),
+        description: metadata
+            .Description()
+            .ok()
+            .and_then(non_empty)
+            .or_else(|| metadata.ShortDescription().ok().and_then(non_empty)),
+        homepage: metadata.PackageUrl().ok().and_then(non_empty),
+        license: metadata.License().ok().and_then(non_empty),
+        license_url: metadata.LicenseUrl().ok().and_then(non_empty),
+        tags: Vec::new(),
+        icon_url: None,
+    };
+    if let Ok(tags_vector) = metadata.Tags() {
+        if let Ok(tags) = vector_items(&tags_vector, "Tags") {
+            out.tags = tags
+                .into_iter()
+                .map(|tag| tag.to_string_lossy())
+                .filter(|tag| !tag.is_empty())
+                .collect();
+        }
+    }
+    if let Ok(icons_vector) = metadata.Icons() {
+        if let Ok(icons) = vector_items(&icons_vector, "Icons") {
+            out.icon_url = icons
+                .iter()
+                .filter_map(|icon| icon.Url().ok())
+                .find(|url| url.starts_with("https://"));
+        }
+    }
+    out
+}
+
+fn collect_installer_types(
+    default_version: Option<&PackageVersionInfo>,
+    package: &CatalogPackage,
+    version_ids: &[PackageVersionId],
+) -> Vec<String> {
+    let Ok(install_options) =
+        activate::<InstallOptions>(&CLSID_INSTALL_OPTIONS, "CoCreateInstance(InstallOptions)")
+    else {
+        return Vec::new();
+    };
+    let mut types: Vec<String> = Vec::new();
+    let mut push = |name: Option<&'static str>| {
+        if let Some(name) = name {
+            if !types.iter().any(|existing| existing.as_str() == name) {
+                types.push(name.to_owned());
+            }
+        }
+    };
+    if let Some(version) = default_version {
+        push(applicable_installer_type(version, &install_options));
+    }
+    for version_id in version_ids {
+        let Ok(version) = package.GetPackageVersionInfo(version_id) else {
+            continue;
+        };
+        push(applicable_installer_type(&version, &install_options));
+    }
+    types
+}
+
+fn applicable_installer_type(
+    version: &PackageVersionInfo,
+    install_options: &InstallOptions,
+) -> Option<&'static str> {
+    let version4 = version.cast::<IPackageVersionInfo4>().ok()?;
+    let installer = version4.GetApplicableInstaller(install_options).ok()?;
+    installer_type_name(installer.InstallerType().ok()?)
+}
+
+fn installer_type_name(kind: PackageInstallerType) -> Option<&'static str> {
+    let value = kind.0;
+    if value == PackageInstallerType::Inno.0 {
+        Some("inno")
+    } else if value == PackageInstallerType::Wix.0 {
+        Some("wix")
+    } else if value == PackageInstallerType::Msi.0 {
+        Some("msi")
+    } else if value == PackageInstallerType::Nullsoft.0 {
+        Some("nullsoft")
+    } else if value == PackageInstallerType::Zip.0 {
+        Some("zip")
+    } else if value == PackageInstallerType::Msix.0 {
+        Some("msix")
+    } else if value == PackageInstallerType::Exe.0 {
+        Some("exe")
+    } else if value == PackageInstallerType::Burn.0 {
+        Some("burn")
+    } else if value == PackageInstallerType::MSStore.0 {
+        Some("msstore")
+    } else if value == PackageInstallerType::Portable.0 {
+        Some("portable")
+    } else if value == PackageInstallerType::Font.0 {
+        Some("font")
+    } else {
+        None
+    }
 }

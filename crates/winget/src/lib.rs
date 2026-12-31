@@ -5,11 +5,15 @@
 //! generated from a pinned WinMD (`Microsoft.WindowsPackageManager.ComInterop` 1.29.380)
 //! by `scripts/gen-winget-bindings.ps1`.
 //!
-//! Reads (`version`, `list_sources`, `search`, `installed`, `upgrades`) run on a dedicated
-//! read-only COM worker thread. Mutations (`install`, `uninstall`, `upgrade`) run on a
-//! separate COM worker thread created lazily, with progress delivered through
-//! [`MutationContext`] and cancellation through [`CancelToken`]. This keeps reads
-//! responsive while a mutation is in flight.
+//! Reads (`version`, `list_sources`, `search`, `search_with_options`, `details`,
+//! `installed`, `upgrades`) run on a dedicated read-only COM worker thread. Mutations
+//! (`install`, `uninstall`, `upgrade`) run on a separate COM worker thread created
+//! lazily, with progress delivered through [`MutationContext`] and cancellation through
+//! [`CancelToken`]. This keeps reads responsive while a mutation is in flight.
+//!
+//! [`WingetProvider`] implements the `wingui_core::PackageProvider` contract (currently
+//! the read side: `status`, `search`, `details`, `installed`, `upgrades`, plus the
+//! inherent `list_sources`; mutations return `Unsupported` until T3.1).
 //!
 //! # Runtime requirements
 //!
@@ -36,14 +40,18 @@ mod client;
 mod com;
 mod dto;
 mod error;
+mod mapper;
 mod mutation;
+mod provider;
 
 pub use client::WingetClient;
 pub use dto::{
-    InstalledHit, ListResult, PackageHit, SourceAgreement, SourceInfo, SourceOrigin, UpgradeHit,
+    InstalledHit, ListResult, PackageDetailsHit, PackageHit, SearchOptions, SourceAgreement,
+    SourceInfo, SourceOrigin, UpgradeHit,
 };
 pub use error::WingetError;
 pub use mutation::{
     CancelToken, MutationContext, MutationMode, MutationOptions, MutationOutcome, MutationPhase,
     MutationProgress, MutationScope, MutationStatus, UninstallOptions,
 };
+pub use provider::WingetProvider;
