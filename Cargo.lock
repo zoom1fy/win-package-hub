@@ -1157,6 +1157,7 @@ dependencies = [
  "async-trait",
  "tempfile",
  "tokio",
+ "tokio-util",
  "wingui-core",
 ]
 
@@ -1164,7 +1165,9 @@ dependencies = [
 name = "wingui-winget"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "thiserror",
+ "uuid",
  "windows-collections 0.101.0",
  "windows-core 0.101.0",
  "windows-future 0.101.0",
