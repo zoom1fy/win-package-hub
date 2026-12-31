@@ -76,7 +76,13 @@ async fn live_status_reports_ready_with_version() {
         Capabilities {
             search: true,
             details: true,
-            ..Capabilities::none()
+            install: true,
+            uninstall: true,
+            upgrade: true,
+            pinning: true,
+            export_import: false,
+            source_management: false,
+            rich_progress: true,
         }
     );
 

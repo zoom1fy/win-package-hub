@@ -87,6 +87,41 @@ pub enum WingetError {
     /// The dedicated COM worker thread could not be started or has stopped.
     #[error("winget COM worker is unavailable: {0}")]
     WorkerUnavailable(String),
+
+    /// `winget.exe` was not found on `PATH` or in `%LOCALAPPDATA%\Microsoft\WindowsApps`.
+    #[error("winget.exe was not found on PATH or in %LOCALAPPDATA%\\Microsoft\\WindowsApps")]
+    CliNotFound,
+
+    /// The `winget.exe` process could not be started or waited for.
+    #[error("failed to run winget CLI `{program}`: {message}")]
+    CliSpawn {
+        /// Executable path or name that was launched.
+        program: String,
+        /// Underlying I/O error description.
+        message: String,
+    },
+
+    /// `winget.exe` did not finish within the timeout; the process was killed.
+    #[error("winget CLI timed out after {timeout_secs} s and was killed")]
+    CliTimeout {
+        /// Configured timeout in seconds.
+        timeout_secs: u64,
+    },
+
+    /// The operation was cancelled while `winget.exe` was running; the process was killed.
+    #[error("winget CLI was cancelled")]
+    CliCancelled,
+
+    /// `winget.exe` exited with a non-zero exit code.
+    #[error("winget CLI exited with code {exit_code:?}")]
+    CliFailed {
+        /// Process exit code (`None` if it could not be determined).
+        exit_code: Option<i32>,
+        /// Decoded standard output.
+        stdout: String,
+        /// Decoded standard error.
+        stderr: String,
+    },
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
-//! Read and mutation access to Windows Package Manager (winget) through its COM API.
+//! Read and mutation access to Windows Package Manager (winget) through its COM API and,
+//! for pinning/export, the `winget.exe` CLI.
 //!
 //! `wingui-winget` wraps the out-of-proc `Microsoft.Management.Deployment` COM server
 //! without parsing localized CLI output. The COM bindings in `src/com/bindings.rs` are
@@ -11,9 +12,10 @@
 //! lazily, with progress delivered through [`MutationContext`] and cancellation through
 //! [`CancelToken`]. This keeps reads responsive while a mutation is in flight.
 //!
-//! [`WingetProvider`] implements the `wingui_core::PackageProvider` contract (currently
-//! the read side: `status`, `search`, `details`, `installed`, `upgrades`, plus the
-//! inherent `list_sources`; mutations return `Unsupported` until T3.1).
+//! [`WingetProvider`] implements the `wingui_core::PackageProvider` contract:
+//! reads, `install`/`uninstall`/`upgrade` (COM) and `set_pin`/`export` (CLI runner).
+//! `import` stays at the trait default (`Unsupported`) until the runtime import flow is
+//! wired in T5.2.
 //!
 //! # Runtime requirements
 //!
@@ -22,6 +24,8 @@
 //!   uses it for Metadata-Based Marshaling of the out-of-proc winget interfaces. Without
 //!   the file, typed activation fails with `0x80073D54` ("no proxy server registration
 //!   found for IID ...").
+//! * `pin` and `export` additionally require `winget.exe` on `PATH` or the App Execution
+//!   Alias in `%LOCALAPPDATA%\Microsoft\WindowsApps`.
 //!
 //! # Example
 //!
@@ -36,6 +40,7 @@
 //! # Ok::<(), wingui_winget::WingetError>(())
 //! ```
 
+mod cli;
 mod client;
 mod com;
 mod dto;
@@ -55,3 +60,9 @@ pub use mutation::{
     MutationProgress, MutationScope, MutationStatus, UninstallOptions,
 };
 pub use provider::WingetProvider;
+
+/// Value of [`wingui_core::ExportDoc::format`] produced by `WingetProvider::export`.
+///
+/// `raw_json` is the document written by `winget export --include-versions`
+/// (`{"$schema", "CreationDate", "Sources": [{"Packages": [...]}], "WinGetVersion"}`).
+pub const WINGET_EXPORT_FORMAT: &str = "winget-export";

@@ -215,7 +215,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 
 ## Фаза 3. Мутации, очередь, история
 
-### T3.1. `winget` provider: мутации, прогресс, отмена, CLI pin/export — `[ ]`
+### T3.1. `winget` provider: мутации, прогресс, отмена, CLI pin/export — `[x]`
 - **Зависимости:** T0.3, T2.1.
 - **Задача:** реализовать `install`/`uninstall`/`upgrade` через COM-актор по контракту
   `PackageProvider` (InstallOptions, CorrelationData, LogOutputPath, progress, cancel,
@@ -228,7 +228,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   clippy/fmt.
 - **Выход:** полный `PackageProvider` для winget.
 
-### T3.2. Runtime: исполнение мутаций, refresh, батчи, retry — `[ ]`
+### T3.2. Runtime: исполнение мутаций, refresh, батчи, retry — `[~]`
 - **Зависимости:** T1.2, T3.1.
 - **Задача:** подключить реальный провайдер к `JobQueue`: выбор local-исполнения,
   прогресс → snapshot (≤10 Гц), лог-файлы, `DataChanged` после мутаций с debounce,
@@ -379,4 +379,5 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 | 2026-12-31 | T1.2 | runtime 23 unit + 62 integration + 2 doc; testkit 3 unit + 5 integration + 1 doc — всё ok; clippy/fmt ok | e4e87f4 |
 | 2026-12-31 | T0.3 | мутации COM: install→uninstall ripgrep (user scope) ok, отмена на Downloading (1000/1500 мс) → Cancelled, чтения во время install отвечают; 20 unit + doc; тестовый пакет удалён, следов нет; clippy/fmt ok | d185837 |
 | 2026-12-31 | T2.1 | WingetProvider read: 46 unit + 7 live passed (status Ready 1.30.320, search git 5 hits, details Git.Git 81 версий, installed 272, upgrades 33); ARP-ids не проходят PackageRef::validate — вопрос к T2.2/T3.1; clippy/fmt ok | c647c00 |
-| 2026-12-31 | T1.3 | Tauri 2 backend: 28 tests passed (18 unit + 2 event_pump + 8 ipc_flow); bindings.ts сгенерирован (19 команд, app://event); clippy/fmt ok; GUI smoke — T1.5 | см. `feat(desktop-backend)` |
+| 2026-12-31 | T1.3 | Tauri 2 backend: 28 tests passed (18 unit + 2 event_pump + 8 ipc_flow); bindings.ts сгенерирован (19 команд, app://event); clippy/fmt ok; GUI smoke — T1.5 | 6ebae10 |
+| 2026-12-31 | T3.1 | WingetProvider mutations + CLI pin/export: 83 unit + live export passed (97 пакетов, версии включены, temp удалён); capabilities install/uninstall/upgrade/pinning/rich_progress=true; clippy/fmt ok | см. `feat(winget-mutations-provider)` |
