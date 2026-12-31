@@ -136,6 +136,13 @@ export function useAppBootstrap(): AppBootstrap {
           }
           break;
         }
+        case "helper_state_changed": {
+          useJobsStore.getState().advanceSeq(envelope.seq);
+          const session = useSessionStore.getState();
+          session.setLastSeq(envelope.seq);
+          session.setHelperState(event.data);
+          break;
+        }
         case "settings_changed": {
           useJobsStore.getState().advanceSeq(envelope.seq);
           const session = useSessionStore.getState();

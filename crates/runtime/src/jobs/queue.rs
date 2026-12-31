@@ -14,6 +14,22 @@
 //!   conflict checks race-free while the new row is persisted to SQLite before the job
 //!   becomes visible.
 //!
+//! # Elevation routing (T4.2)
+//!
+//! A job runs on [`ExecutionLane::Elevated`] when its request has
+//! `scope == InstallScope::Machine` (install, uninstall or upgrade); every other request
+//! runs on [`ExecutionLane::Local`]. The lane is chosen at submission and stored in the
+//! snapshot. Elevated jobs are not passed to the registered provider: the worker sets
+//! `WaitingForElevation`, converts the stored request into a `helper_proto::OpSpec` and
+//! executes it through the [`ElevationBroker`]. When the helper replies `Accepted` the job
+//! moves to `Running`. Progress/log frames are proxied into the same progress channel and
+//! job log as local jobs; cancellation sends `Cancel` to the helper. Broker errors map to
+//! job failures (`helper_uac_declined`, `helper_not_found`, `helper_version_mismatch`,
+//! `helper_busy`, `helper_timeout`, `helper_protocol_error`, `helper_lost`, ...) or to
+//! `Interrupted { HelperLost }` when the helper connection was lost mid-job. A successful
+//! elevated job and a `HelperLost` interruption both schedule the post-mutation refresh
+//! (the helper may have changed installed packages even if the connection dropped).
+//!
 //! # Deduplication and conflicts
 //!
 //! Two jobs refer to the "same package" when their [`PackageRef`] values are equal
@@ -74,10 +90,11 @@ use chrono::Utc;
 use tokio::sync::{mpsc, oneshot, Notify};
 use tokio_util::sync::CancellationToken;
 use wingui_core::{
-    BatchId, JobId, LogSink, LogStream, OpCtx, OpOutcome, PackageRef, ProgressEvent, ProviderError,
-    ProviderId, Timestamp, UpgradeCandidate,
+    BatchId, InstallScope, JobId, LogSink, LogStream, OpCtx, OpOutcome, PackageRef, ProgressEvent,
+    ProviderError, ProviderId, Timestamp, UpgradeCandidate,
 };
 
+use crate::elevation::{op_spec_for_request, BrokerError, ElevationBroker};
 use crate::error::AppError;
 use crate::events::{AppEvent, DataScope, EventBus};
 use crate::history::HistoryStore;
@@ -203,6 +220,15 @@ struct ClaimedJob {
     action: JobAction,
     request: JobRequest,
     cancel: CancellationToken,
+    execution: ExecutionLane,
+}
+
+/// Terminal result of a claimed job, before it is applied to the snapshot.
+enum JobFinish {
+    Success(OpOutcome),
+    Cancelled,
+    Failed(JobError),
+    Interrupted(InterruptReason),
 }
 
 /// FIFO job queue with per-provider workers and durable history.
@@ -218,6 +244,8 @@ pub struct JobQueue {
     /// Settings store read at `UpgradeAll` submit time. `None` (queues built directly
     /// through [`JobQueue::new`]) falls back to [`InstallSettings::default`].
     settings: Option<Arc<SettingsStore>>,
+    /// Broker that executes machine-scope jobs; attached by [`AppService`](crate::AppService).
+    elevation: Option<Arc<ElevationBroker>>,
     config: QueueConfig,
     state: Mutex<QueueState>,
     submit_lock: tokio::sync::Mutex<()>,
@@ -245,6 +273,7 @@ impl JobQueue {
             logs,
             query,
             settings: None,
+            elevation: None,
             config,
             state: Mutex::new(QueueState::default()),
             submit_lock: tokio::sync::Mutex::new(()),
@@ -258,6 +287,12 @@ impl JobQueue {
     /// made through [`SettingsStore::update`] apply to the next batch.
     pub fn with_settings(mut self, settings: Arc<SettingsStore>) -> Self {
         self.settings = Some(settings);
+        self
+    }
+
+    /// Attaches the elevation broker used for elevated (`scope == Machine`) jobs.
+    pub fn with_elevation(mut self, elevation: Arc<ElevationBroker>) -> Self {
+        self.elevation = Some(elevation);
         self
     }
 
@@ -391,11 +426,14 @@ impl JobQueue {
 
     /// Cancels a job.
     ///
-    /// * `Queued` / `WaitingForElevation` → immediately `Cancelled` (the provider is never
-    ///   invoked; the worker skips the stale queue entry);
-    /// * `Running` → `Cancelling`, the cancellation token is triggered; the worker decides
-    ///   the terminal state from the provider result (`Ok` → `Succeeded`, `Cancelled` →
-    ///   `Cancelled`, any other error → `Failed`);
+    /// * `Queued` → immediately `Cancelled` (the provider is never invoked; the worker
+    ///   skips the stale queue entry);
+    /// * `WaitingForElevation` / `Running` → `Cancelling`, the cancellation token is
+    ///   triggered; the worker decides the terminal state from the provider/broker result
+    ///   (`Ok` → `Succeeded`, cancelled → `Cancelled`, any other error → `Failed`). An
+    ///   elevated job cancelled while the helper is being launched or is waiting for
+    ///   `Accepted` becomes `Cancelled` as soon as the broker acknowledges the
+    ///   cancellation and cleans up the helper;
     /// * `Cancelling` → returns the current snapshot (no-op);
     /// * terminal job (in memory or history) → returns its snapshot unchanged (idempotent);
     /// * unknown id → [`AppError::JobNotFound`].
@@ -899,8 +937,15 @@ impl JobQueue {
             if entry.snapshot.state != JobState::Queued {
                 return None;
             }
-            entry.snapshot.state = JobState::Running;
-            entry.snapshot.started_at = Some(now);
+            let execution = entry.snapshot.execution;
+            let initial_state = match execution {
+                ExecutionLane::Local => {
+                    entry.snapshot.started_at = Some(now);
+                    JobState::Running
+                }
+                ExecutionLane::Elevated => JobState::WaitingForElevation,
+            };
+            entry.snapshot.state = initial_state.clone();
             entry.snapshot.revision += 1;
             let snapshot = entry.snapshot.clone();
             let claimed = ClaimedJob {
@@ -908,15 +953,42 @@ impl JobQueue {
                 action: entry.request.action(),
                 request: entry.request.clone(),
                 cancel: entry.cancel.clone(),
+                execution,
             };
             outbox.push(AppEvent::JobUpdated(snapshot.clone()));
             if let Some(batch_id) = snapshot.batch_id {
-                state.update_batch_job(batch_id, job_id, JobState::Running, now, &mut outbox);
+                state.update_batch_job(batch_id, job_id, initial_state, now, &mut outbox);
             }
             claimed
         };
         self.emit_all(outbox);
         Some(claimed)
+    }
+
+    /// Moves an elevated job from `WaitingForElevation` to `Running` when the helper sends
+    /// `Accepted`. No-op when the job is no longer waiting (cancelled, interrupted,
+    /// finished or already running).
+    fn mark_running(&self, job_id: JobId) {
+        let now = Utc::now();
+        let mut outbox = Vec::new();
+        {
+            let mut state = self.lock_state();
+            let Some(entry) = state.jobs.get_mut(&job_id) else {
+                return;
+            };
+            if entry.snapshot.state != JobState::WaitingForElevation {
+                return;
+            }
+            entry.snapshot.state = JobState::Running;
+            entry.snapshot.started_at = Some(now);
+            entry.snapshot.revision += 1;
+            let snapshot = entry.snapshot.clone();
+            outbox.push(AppEvent::JobUpdated(snapshot.clone()));
+            if let Some(batch_id) = snapshot.batch_id {
+                state.update_batch_job(batch_id, job_id, JobState::Running, now, &mut outbox);
+            }
+        }
+        self.emit_all(outbox);
     }
 
     async fn execute_claimed(
@@ -943,6 +1015,12 @@ impl JobQueue {
                 claimed.request.package()
             ),
         );
+        if claimed.execution == ExecutionLane::Elevated {
+            sink.line(
+                LogStream::System,
+                "elevated helper requested (confirm the UAC prompt if shown)",
+            );
+        }
 
         let (progress_tx, progress_rx) =
             mpsc::channel(self.config.progress_channel_capacity.max(1));
@@ -961,17 +1039,54 @@ impl JobQueue {
             self.config.progress_emit_interval,
         ));
 
-        let result = match &claimed.request {
-            JobRequest::Install(request) => provider.install(ctx, request.clone()).await,
-            JobRequest::Uninstall(request) => provider.uninstall(ctx, request.clone()).await,
-            JobRequest::Upgrade(request) => provider.upgrade(ctx, request.clone()).await,
+        let finish = match claimed.execution {
+            ExecutionLane::Local => {
+                let result = match &claimed.request {
+                    JobRequest::Install(request) => provider.install(ctx, request.clone()).await,
+                    JobRequest::Uninstall(request) => {
+                        provider.uninstall(ctx, request.clone()).await
+                    }
+                    JobRequest::Upgrade(request) => provider.upgrade(ctx, request.clone()).await,
+                };
+                match result {
+                    Ok(outcome) => JobFinish::Success(outcome),
+                    Err(ProviderError::Cancelled) => JobFinish::Cancelled,
+                    Err(error) => JobFinish::Failed(JobError::from(&error)),
+                }
+            }
+            ExecutionLane::Elevated => match &self.elevation {
+                None => JobFinish::Failed(JobError {
+                    code: "helper_launch_failed".to_owned(),
+                    message: "elevation broker is not configured".to_owned(),
+                    retryable: false,
+                    details: None,
+                }),
+                Some(broker) => {
+                    let (action, spec) = op_spec_for_request(&claimed.request);
+                    let queue = Arc::clone(self);
+                    let job_id = claimed.id;
+                    let result = broker
+                        .execute(job_id, action, spec, ctx, move || {
+                            queue.mark_running(job_id);
+                        })
+                        .await;
+                    match result {
+                        Ok(outcome) => JobFinish::Success(outcome),
+                        Err(BrokerError::Cancelled) => JobFinish::Cancelled,
+                        Err(BrokerError::HelperLost) => {
+                            JobFinish::Interrupted(InterruptReason::HelperLost)
+                        }
+                        Err(error) => JobFinish::Failed(error.to_job_error()),
+                    }
+                }
+            },
         };
 
         let _ = stop_tx.send(());
         if let Err(error) = consumer.await {
             tracing::warn!(job = %claimed.id, error = %error, "progress consumer task failed");
         }
-        self.finish_job(claimed.id, result, &sink, &claimed.request)
+        self.finish_job(claimed.id, finish, &sink, &claimed.request)
             .await;
     }
 
@@ -1003,7 +1118,7 @@ impl JobQueue {
     async fn finish_job(
         &self,
         job_id: JobId,
-        result: Result<OpOutcome, ProviderError>,
+        result: JobFinish,
         sink: &LogSink,
         request: &JobRequest,
     ) {
@@ -1019,20 +1134,25 @@ impl JobQueue {
             let was_cancelling = entry.snapshot.state == JobState::Cancelling;
             let mut succeeded = false;
             match result {
-                Ok(outcome) => {
+                JobFinish::Success(outcome) => {
                     entry.snapshot.state = JobState::Succeeded;
                     entry.snapshot.outcome = Some(outcome);
                     entry.snapshot.error = None;
                     succeeded = true;
                 }
-                Err(ProviderError::Cancelled) => {
+                JobFinish::Cancelled => {
                     entry.snapshot.state = JobState::Cancelled;
                     entry.snapshot.error = None;
                     entry.snapshot.outcome = None;
                 }
-                Err(error) => {
+                JobFinish::Failed(error) => {
                     entry.snapshot.state = JobState::Failed;
-                    entry.snapshot.error = Some(JobError::from(&error));
+                    entry.snapshot.error = Some(error);
+                    entry.snapshot.outcome = None;
+                }
+                JobFinish::Interrupted(reason) => {
+                    entry.snapshot.state = JobState::Interrupted { reason };
+                    entry.snapshot.error = Some(JobError::interrupted(reason));
                     entry.snapshot.outcome = None;
                 }
             }
@@ -1083,6 +1203,13 @@ impl JobQueue {
                         request.package()
                     ),
                 );
+            } else if matches!(snapshot.state, JobState::Interrupted { .. }) {
+                if let Some(error) = &snapshot.error {
+                    sink.line(
+                        LogStream::System,
+                        &format!("job interrupted [{}]: {}", error.code, error.message),
+                    );
+                }
             } else if let Some(error) = &snapshot.error {
                 sink.line(
                     LogStream::System,
@@ -1103,12 +1230,21 @@ impl JobQueue {
             record
         };
         self.emit_all(outbox);
-        let job_succeeded = record.snapshot.state == JobState::Succeeded;
+        // A succeeded job changed packages. A HelperLost interruption may also have left a
+        // partially applied installation behind, so the UI lists are refreshed in both
+        // cases to show the real state instead of trusting the cached one.
+        let refresh_after = matches!(record.snapshot.state, JobState::Succeeded)
+            || matches!(
+                record.snapshot.state,
+                JobState::Interrupted {
+                    reason: InterruptReason::HelperLost
+                }
+            );
         let became_idle = self.persist_terminal(vec![record]).await;
         if became_idle {
             self.idle.notify_waiters();
         }
-        if job_succeeded {
+        if refresh_after {
             // Trailing-edge debounced refresh: emits DataChanged after the quiet period.
             self.query.schedule_refresh();
         }
@@ -1237,7 +1373,7 @@ fn cancel_active_locked(
         )
     };
     match job_state {
-        JobState::Queued | JobState::WaitingForElevation => {
+        JobState::Queued => {
             let mut entry = state.remove_active(id)?;
             entry.snapshot.state = JobState::Cancelled;
             entry.snapshot.error = None;
@@ -1258,7 +1394,7 @@ fn cancel_active_locked(
             terminal.push(record);
             Some(snapshot)
         }
-        JobState::Running => {
+        JobState::WaitingForElevation | JobState::Running => {
             let snapshot = {
                 let entry = state.jobs.get_mut(&id)?;
                 entry.snapshot.state = JobState::Cancelling;
@@ -1348,13 +1484,29 @@ fn new_job_snapshot(
         target: Some(package),
         state: JobState::Queued,
         progress: JobProgress::new(now),
-        execution: ExecutionLane::Local,
+        execution: execution_lane_for(request),
         revision: 1,
         created_at: now,
         started_at: None,
         finished_at: None,
         error: None,
         outcome: None,
+    }
+}
+
+/// Chooses the execution lane for a job request: install, uninstall and upgrade requests
+/// with `scope == InstallScope::Machine` run on [`ExecutionLane::Elevated`] (through the
+/// helper); every other request runs on [`ExecutionLane::Local`].
+pub fn execution_lane_for(request: &JobRequest) -> ExecutionLane {
+    let scope = match request {
+        JobRequest::Install(request) => request.scope,
+        JobRequest::Uninstall(request) => request.scope,
+        JobRequest::Upgrade(request) => request.scope,
+    };
+    if scope == InstallScope::Machine {
+        ExecutionLane::Elevated
+    } else {
+        ExecutionLane::Local
     }
 }
 

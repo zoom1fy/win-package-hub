@@ -1,6 +1,8 @@
 //! Shared helpers for the runtime integration tests.
 #![allow(dead_code)]
 
+pub mod fake_helper;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,8 +12,8 @@ use wingui_core::{
     InstallRequest, JobId, PackageRef, ProviderId, Timestamp, UninstallRequest, UpgradeRequest,
 };
 use wingui_runtime::{
-    AppEvent, AppService, AppServiceBuilder, EventEnvelope, ExecutionLane, JobAction, JobProgress,
-    JobRecord, JobRequest, JobSnapshot, JobState, SubmitRequest,
+    AppEvent, AppService, AppServiceBuilder, ElevationConfig, EventEnvelope, ExecutionLane,
+    JobAction, JobProgress, JobRecord, JobRequest, JobSnapshot, JobState, SubmitRequest,
 };
 use wingui_testkit::{tempdir, wait_until, FakeProvider, TempDir};
 
@@ -68,6 +70,8 @@ pub struct TestApp {
     // must be dropped before the temporary directory is removed, so `dir` is last.
     pub service: AppService,
     pub fake: Arc<FakeProvider>,
+    /// Scripted helper transport wired into the service by default (no UAC/helper.exe).
+    pub helper: Arc<fake_helper::FakeTransport>,
     pub dir: TempDir,
 }
 
@@ -92,13 +96,30 @@ impl TestApp {
     ) -> Self {
         let dir = tempdir();
         let fake = Arc::new(fake);
+        let helper = Arc::new(fake_helper::FakeTransport::new());
+        let elevation = ElevationConfig {
+            launch_timeout: Duration::from_secs(1),
+            handshake_timeout: Duration::from_secs(1),
+            accepted_timeout: Duration::from_secs(1),
+            heartbeat_interval: Duration::from_secs(10),
+            cancel_timeout: Duration::from_secs(1),
+            shutdown_timeout: Duration::from_secs(1),
+            ..ElevationConfig::default()
+        };
         let builder = AppService::builder(dir.path())
             .with_provider(Arc::clone(&fake) as Arc<dyn wingui_core::PackageProvider>)
             .with_progress_interval(Duration::from_millis(10))
-            .with_refresh_debounce(Duration::from_millis(40));
+            .with_refresh_debounce(Duration::from_millis(40))
+            .with_helper_transport(helper.clone())
+            .with_elevation_config(elevation);
         let service = configure(builder).build().expect("build AppService");
         service.start().await.expect("start AppService");
-        Self { dir, fake, service }
+        Self {
+            dir,
+            fake,
+            helper,
+            service,
+        }
     }
 
     /// Shuts the service down (idempotent).

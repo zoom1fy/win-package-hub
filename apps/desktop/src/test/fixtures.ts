@@ -88,6 +88,7 @@ export function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapsh
     providers: [makeProvider()],
     active_jobs: [],
     batches: [],
+    helper_state: { state: "inactive" },
     settings: makeSettings(),
     ...overrides,
   };

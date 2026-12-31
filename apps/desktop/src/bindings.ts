@@ -29,6 +29,13 @@ export const commands = {
 	listUpgrades: (req: ListUpgradesRequestDto, options?: InvokeOptions) => typedError<UpgradeCandidateDto[], ApiError>(__TAURI_INVOKE("list_upgrades", { req }, options)),
 	/** Runs the health check of `provider` and returns its fresh status. */
 	refreshProviderStatus: (provider: string, options?: InvokeOptions) => typedError<ProviderStatusDto, ApiError>(__TAURI_INVOKE("refresh_provider_status", { provider }, options)),
+	/** Stops the elevated helper and returns the resulting state. */
+	helperStop: (options?: InvokeOptions) => typedError<HelperStateDto, ApiError>(__TAURI_INVOKE("helper_stop", undefined, options)),
+	/**
+	 * Stops the elevated helper and returns the resulting state; the next elevated job
+	 * launches a fresh helper (UAC again).
+	 */
+	helperRestart: (options?: InvokeOptions) => typedError<HelperStateDto, ApiError>(__TAURI_INVOKE("helper_restart", undefined, options)),
 	/** Submits a single job or an `upgrade_all` batch (`req.action` selects the variant). */
 	submitJob: (req: SubmitRequestDto, options?: InvokeOptions) => typedError<SubmitResultDto, ApiError>(__TAURI_INVOKE("submit_job", { req }, options)),
 	/** Cancels a job by id. */
@@ -147,6 +154,11 @@ export type AppEventDto =
 } } | 
 /**  Cached health/status of a provider changed. */
 { type: "provider_status_changed"; data: ProviderStatusDto } | 
+/**
+ *  The elevated helper connection state changed (`inactive`, `starting`, `active`,
+ *  `unavailable`).
+ */
+{ type: "helper_state_changed"; data: HelperStateDto } | 
 /**  Settings were updated and persisted. */
 { type: "settings_changed"; data: SettingsDto } | 
 /**  The event stream lagged; re-synchronize with `app_snapshot()` and invalidate queries. */
@@ -167,6 +179,8 @@ export type AppSnapshotDto = {
 	active_jobs: JobSnapshotDto[],
 	/**  Batches created in this session (including finished ones). */
 	batches: BatchSnapshotDto[],
+	/**  Current state of the elevated helper connection. */
+	helper_state: HelperStateDto,
 	/**  Current settings. */
 	settings: SettingsDto,
 };
@@ -277,6 +291,38 @@ export type ExecutionLaneDto =
 "local" | 
 /**  Routed through the elevated helper (reserved for T4). */
 "elevated";
+
+/**
+ *  State of the elevated helper connection (mirrors `wingui_runtime::HelperState`).
+ * 
+ *  Serialized internally tagged by `state` (`snake_case`):
+ *  `{"state":"inactive"}`, `{"state":"starting"}`,
+ *  `{"state":"active","version":"0.1.0","winget_version":"...","pid":1234}`,
+ *  `{"state":"unavailable","code":"helper_uac_declined","message":"..."}`.
+ *  Optional `active` fields are omitted when absent.
+ */
+export type HelperStateDto = 
+/**  No helper connection is open. */
+{ state: "inactive" } | 
+/**  The helper is being launched/connected/handshaken (for example while UAC is shown). */
+{ state: "starting" } | 
+/**  A helper connection is established and handshaken. */
+{ state: "active"; 
+/**  Helper version reported in `HelloAck.helper_version`. */
+version: string; 
+/**  Winget version reported by the helper, when known. */
+winget_version?: string | null; 
+/**  Helper process id, when known. */
+pid?: number | null } | 
+/**  The last helper launch/connection/job-level failure; the next elevated job retries. */
+{ state: "unavailable"; 
+/**
+ *  Stable machine-readable code (`helper_uac_declined`, `helper_not_found`,
+ *  `helper_version_mismatch`, `helper_lost`, `helper_busy`, ...).
+ */
+code: string; 
+/**  Human-readable diagnostic; never parsed by the UI. */
+message: string };
 
 /**  One page of job history. */
 export type HistoryPageDto = {

@@ -12,8 +12,9 @@
 //!    spawns the background provider health check and the debounced query refresh task.
 //!    It is idempotent.
 //! 3. [`AppService::shutdown`] interrupts active jobs (`Interrupted(AppExit)`), persists
-//!    them, stops provider workers and background tasks, and checkpoints the database.
-//!    After shutdown, mutating methods return [`AppError::Shutdown`].
+//!    them, stops provider workers, stops the elevated helper (if one was launched) and
+//!    background tasks, and checkpoints the database. After shutdown, mutating methods
+//!    return [`AppError::Shutdown`].
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,6 +28,9 @@ use wingui_core::{
     ProviderStatus, SearchQuery, SearchResult, UpgradeCandidate,
 };
 
+use crate::elevation::{
+    default_helper_transport, ElevationBroker, ElevationConfig, HelperState, HelperTransport,
+};
 use crate::error::AppError;
 use crate::events::{
     AppEvent, DataScope, EventBus, EventEnvelope, ProviderSnapshot, DEFAULT_EVENT_CAPACITY,
@@ -138,6 +142,8 @@ pub struct AppSnapshot {
     pub active_jobs: Vec<JobSnapshot>,
     /// Batches created in this session (including finished ones).
     pub batches: Vec<BatchSnapshot>,
+    /// Current state of the elevated helper connection.
+    pub helper_state: HelperState,
     /// Current settings.
     pub settings: Settings,
 }
@@ -146,6 +152,8 @@ pub struct AppSnapshot {
 pub struct AppServiceBuilder {
     config: AppConfig,
     providers: Vec<Arc<dyn PackageProvider>>,
+    helper_transport: Option<Arc<dyn HelperTransport>>,
+    elevation: Option<ElevationConfig>,
 }
 
 impl AppServiceBuilder {
@@ -154,6 +162,8 @@ impl AppServiceBuilder {
         Self {
             config: AppConfig::new(data_dir),
             providers: Vec::new(),
+            helper_transport: None,
+            elevation: None,
         }
     }
 
@@ -208,10 +218,28 @@ impl AppServiceBuilder {
         self
     }
 
+    /// Replaces the helper transport (tests use a fake transport; production uses
+    /// [`default_helper_transport`]).
+    pub fn with_helper_transport(mut self, transport: Arc<dyn HelperTransport>) -> Self {
+        self.helper_transport = Some(transport);
+        self
+    }
+
+    /// Overrides the elevation broker tunables.
+    pub fn with_elevation_config(mut self, elevation: ElevationConfig) -> Self {
+        self.elevation = Some(elevation);
+        self
+    }
+
     /// Builds the service without starting background tasks (call
     /// [`AppService::start`] afterwards).
     pub fn build(self) -> Result<AppService, AppError> {
-        AppService::new(self.config, self.providers)
+        AppService::with_elevation(
+            self.config,
+            self.providers,
+            self.helper_transport,
+            self.elevation,
+        )
     }
 }
 
@@ -238,6 +266,7 @@ struct AppInner {
     settings: Arc<SettingsStore>,
     history: Arc<HistoryStore>,
     logs: Arc<LogStore>,
+    elevation: Arc<ElevationBroker>,
     lifecycle: Lifecycle,
 }
 
@@ -261,6 +290,15 @@ impl AppService {
         config: AppConfig,
         providers: Vec<Arc<dyn PackageProvider>>,
     ) -> Result<Self, AppError> {
+        Self::with_elevation(config, providers, None, None)
+    }
+
+    fn with_elevation(
+        config: AppConfig,
+        providers: Vec<Arc<dyn PackageProvider>>,
+        helper_transport: Option<Arc<dyn HelperTransport>>,
+        elevation_config: Option<ElevationConfig>,
+    ) -> Result<Self, AppError> {
         std::fs::create_dir_all(&config.data_dir)?;
         let bus = Arc::new(EventBus::new(config.event_capacity.max(1)));
         let registry = Arc::new(ProviderRegistry::new(Arc::clone(&bus)));
@@ -275,6 +313,11 @@ impl AppService {
             Arc::clone(&bus),
             config.query.clone(),
         ));
+        let elevation = Arc::new(ElevationBroker::new(
+            helper_transport.unwrap_or_else(default_helper_transport),
+            Arc::clone(&bus),
+            elevation_config.unwrap_or_default(),
+        ));
         // The queue reads `Settings.install` on every `UpgradeAll` submission.
         let queue = Arc::new(
             JobQueue::new(
@@ -285,7 +328,8 @@ impl AppService {
                 Arc::clone(&query),
                 config.queue.clone(),
             )
-            .with_settings(Arc::clone(&settings)),
+            .with_settings(Arc::clone(&settings))
+            .with_elevation(Arc::clone(&elevation)),
         );
         Ok(Self {
             inner: Arc::new(AppInner {
@@ -297,6 +341,7 @@ impl AppService {
                 settings,
                 history,
                 logs,
+                elevation,
                 lifecycle: Lifecycle::default(),
             }),
         })
@@ -414,6 +459,9 @@ impl AppService {
             return;
         }
         self.inner.queue.shutdown(InterruptReason::AppExit).await;
+        // After the queue stopped/cancelled elevated workers: stop or terminate the helper
+        // so no helper process outlives the application.
+        self.inner.elevation.shutdown().await;
 
         let refresh_task = lifecycle
             .refresh_task
@@ -464,8 +512,33 @@ impl AppService {
             providers: self.inner.registry.snapshots(),
             active_jobs: self.inner.queue.list_jobs(),
             batches: self.inner.queue.list_batches(),
+            helper_state: self.inner.elevation.state(),
             settings: self.inner.settings.get(),
         }
+    }
+
+    // ----- elevated helper --------------------------------------------------------------
+
+    /// Current state of the elevated helper connection (`inactive` until the first
+    /// machine-scope job launches it).
+    pub fn helper_state(&self) -> HelperState {
+        self.inner.elevation.state()
+    }
+
+    /// Stops the elevated helper: sends `Shutdown`, waits briefly for the process to exit
+    /// and terminates it otherwise. Returns [`AppError::Conflict`] while an elevated job
+    /// is active. Stopping an idle/inactive helper is a no-op returning `inactive`.
+    pub async fn helper_stop(&self) -> Result<HelperState, AppError> {
+        self.inner.elevation.stop().await?;
+        Ok(self.helper_state())
+    }
+
+    /// Stops the elevated helper (alias of the stop half of a restart); the next elevated
+    /// job launches a fresh helper and shows UAC again. Returns [`AppError::Conflict`]
+    /// while an elevated job is active.
+    pub async fn helper_restart(&self) -> Result<HelperState, AppError> {
+        self.inner.elevation.restart().await?;
+        Ok(self.helper_state())
     }
 
     // ----- catalog / read operations --------------------------------------------------

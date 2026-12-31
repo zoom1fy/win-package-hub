@@ -10,6 +10,7 @@ import { commands } from "../bindings";
 import type {
   ApiError,
   AppSnapshotDto,
+  HelperStateDto,
   HistoryPageDto,
   HistoryQueryDto,
   InstalledPackageDto,
@@ -115,6 +116,8 @@ export const api = {
     unwrap(commands.listUpgrades(req)),
   refreshProviderStatus: (provider: string): Promise<ProviderStatusDto> =>
     unwrap(commands.refreshProviderStatus(provider)),
+  helperStop: (): Promise<HelperStateDto> => unwrap(commands.helperStop()),
+  helperRestart: (): Promise<HelperStateDto> => unwrap(commands.helperRestart()),
   submitJob: (req: SubmitRequestDto): Promise<SubmitResultDto> => unwrap(commands.submitJob(req)),
   cancelJob: (jobId: string): Promise<JobSnapshotDto> => unwrap(commands.cancelJob(jobId)),
   cancelBatch: (batchId: string): Promise<BatchSnapshotDto> => unwrap(commands.cancelBatch(batchId)),

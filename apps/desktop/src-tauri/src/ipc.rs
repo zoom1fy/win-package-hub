@@ -32,10 +32,10 @@ use wingui_core::{
 };
 use wingui_runtime::{
     AdvancedSettings, AppError, AppEvent, AppSnapshot, BatchKind, BatchSnapshot, BatchState,
-    DataScope, EventEnvelope, ExecutionLane, HistoryPage, HistoryQuery, HistorySettings,
-    InstallSettings, InterruptReason, JobAction, JobError, JobProgress, JobSnapshot, JobState,
-    JobStateFilter, Language, LogLevel, ProviderSnapshot, Settings, SubmitRequest, SubmitResult,
-    Theme, UiSettings, DEFAULT_HISTORY_LIMIT,
+    DataScope, EventEnvelope, ExecutionLane, HelperState, HistoryPage, HistoryQuery,
+    HistorySettings, InstallSettings, InterruptReason, JobAction, JobError, JobProgress,
+    JobSnapshot, JobState, JobStateFilter, Language, LogLevel, ProviderSnapshot, Settings,
+    SubmitRequest, SubmitResult, Theme, UiSettings, DEFAULT_HISTORY_LIMIT,
 };
 
 /// Name of the Tauri event that carries every runtime [`EventEnvelopeDto`] to the WebView.
@@ -1668,6 +1668,60 @@ impl From<ProviderSnapshot> for ProviderSnapshotDto {
     }
 }
 
+/// State of the elevated helper connection (mirrors `wingui_runtime::HelperState`).
+///
+/// Serialized internally tagged by `state` (`snake_case`):
+/// `{"state":"inactive"}`, `{"state":"starting"}`,
+/// `{"state":"active","version":"0.1.0","winget_version":"...","pid":1234}`,
+/// `{"state":"unavailable","code":"helper_uac_declined","message":"..."}`.
+/// Optional `active` fields are omitted when absent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum HelperStateDto {
+    /// No helper connection is open.
+    Inactive,
+    /// The helper is being launched/connected/handshaken (for example while UAC is shown).
+    Starting,
+    /// A helper connection is established and handshaken.
+    Active {
+        /// Helper version reported in `HelloAck.helper_version`.
+        version: String,
+        /// Winget version reported by the helper, when known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        winget_version: Option<String>,
+        /// Helper process id, when known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pid: Option<u32>,
+    },
+    /// The last helper launch/connection/job-level failure; the next elevated job retries.
+    Unavailable {
+        /// Stable machine-readable code (`helper_uac_declined`, `helper_not_found`,
+        /// `helper_version_mismatch`, `helper_lost`, `helper_busy`, ...).
+        code: String,
+        /// Human-readable diagnostic; never parsed by the UI.
+        message: String,
+    },
+}
+
+impl From<HelperState> for HelperStateDto {
+    fn from(value: HelperState) -> Self {
+        match value {
+            HelperState::Inactive => Self::Inactive,
+            HelperState::Starting => Self::Starting,
+            HelperState::Active {
+                version,
+                winget_version,
+                pid,
+            } => Self::Active {
+                version,
+                winget_version,
+                pid,
+            },
+            HelperState::Unavailable { code, message } => Self::Unavailable { code, message },
+        }
+    }
+}
+
 /// Consistent snapshot of the whole application state (`app_snapshot`).
 ///
 /// `seq` is the sequence number of the last event included in this snapshot: apply only events
@@ -1682,6 +1736,8 @@ pub struct AppSnapshotDto {
     pub active_jobs: Vec<JobSnapshotDto>,
     /// Batches created in this session (including finished ones).
     pub batches: Vec<BatchSnapshotDto>,
+    /// Current state of the elevated helper connection.
+    pub helper_state: HelperStateDto,
     /// Current settings.
     pub settings: SettingsDto,
 }
@@ -1693,6 +1749,7 @@ impl From<AppSnapshot> for AppSnapshotDto {
             providers: value.providers.into_iter().map(Into::into).collect(),
             active_jobs: value.active_jobs.into_iter().map(Into::into).collect(),
             batches: value.batches.into_iter().map(Into::into).collect(),
+            helper_state: value.helper_state.into(),
             settings: value.settings.into(),
         }
     }
@@ -1747,6 +1804,9 @@ pub enum AppEventDto {
     },
     /// Cached health/status of a provider changed.
     ProviderStatusChanged(ProviderStatusDto),
+    /// The elevated helper connection state changed (`inactive`, `starting`, `active`,
+    /// `unavailable`).
+    HelperStateChanged(HelperStateDto),
     /// Settings were updated and persisted.
     SettingsChanged(SettingsDto),
     /// The event stream lagged; re-synchronize with `app_snapshot()` and invalidate queries.
@@ -1762,6 +1822,7 @@ impl From<AppEvent> for AppEventDto {
                 scope: scope.into(),
             },
             AppEvent::ProviderStatusChanged(status) => Self::ProviderStatusChanged(status.into()),
+            AppEvent::HelperStateChanged(state) => Self::HelperStateChanged(state.into()),
             AppEvent::SettingsChanged(settings) => Self::SettingsChanged(settings.into()),
             AppEvent::ResyncRequired => Self::ResyncRequired,
         }
@@ -2267,7 +2328,80 @@ mod tests {
             serde_json::to_value(&provider_changed).unwrap()["event"],
             serde_json::json!({"type": "provider_status_changed", "data": {"state": "checking"}})
         );
+        let helper_changed = EventEnvelopeDto::from(EventEnvelope {
+            seq: 13,
+            event: AppEvent::HelperStateChanged(HelperState::Active {
+                version: "0.1.0".into(),
+                winget_version: Some("1.9.25200".into()),
+                pid: Some(4242),
+            }),
+        });
+        let helper_json = serde_json::to_value(&helper_changed).unwrap();
+        assert_eq!(
+            helper_json["event"],
+            serde_json::json!({
+                "type": "helper_state_changed",
+                "data": {
+                    "state": "active",
+                    "version": "0.1.0",
+                    "winget_version": "1.9.25200",
+                    "pid": 4242
+                }
+            })
+        );
+        assert_eq!(
+            helper_json,
+            serde_json::to_value(EventEnvelope {
+                seq: 13,
+                event: AppEvent::HelperStateChanged(HelperState::Active {
+                    version: "0.1.0".into(),
+                    winget_version: Some("1.9.25200".into()),
+                    pid: Some(4242),
+                }),
+            })
+            .unwrap()
+        );
+        let back: EventEnvelopeDto = serde_json::from_value(helper_json).unwrap();
+        assert_eq!(back, helper_changed);
         let _ = &fake;
+    }
+
+    #[test]
+    fn helper_state_dto_json_matches_runtime() {
+        let states = [
+            HelperState::Inactive,
+            HelperState::Starting,
+            HelperState::Active {
+                version: "0.1.0".into(),
+                winget_version: Some("1.9.25200".into()),
+                pid: Some(4242),
+            },
+            HelperState::Active {
+                version: "0.1.0".into(),
+                winget_version: None,
+                pid: None,
+            },
+            HelperState::Unavailable {
+                code: "helper_uac_declined".into(),
+                message: "declined".into(),
+            },
+        ];
+        for state in states {
+            let dto = HelperStateDto::from(state.clone());
+            let runtime_json = serde_json::to_value(&state).unwrap();
+            let dto_json = serde_json::to_value(&dto).unwrap();
+            assert_eq!(dto_json, runtime_json, "state {state:?}");
+            let back: HelperStateDto = serde_json::from_value(dto_json).unwrap();
+            assert_eq!(back, dto);
+        }
+        assert_eq!(
+            serde_json::to_value(HelperStateDto::Inactive).unwrap(),
+            serde_json::json!({"state": "inactive"})
+        );
+        assert_eq!(
+            serde_json::to_value(HelperStateDto::Starting).unwrap(),
+            serde_json::json!({"state": "starting"})
+        );
     }
 
     #[tokio::test]

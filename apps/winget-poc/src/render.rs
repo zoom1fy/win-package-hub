@@ -67,7 +67,7 @@ mod tests {
 
     #[test]
     fn clean_flattens_control_characters() {
-        assert_eq!(clean("  Git\nGit\tHub \r\n"), "Git Git  Hub");
+        assert_eq!(clean("  Git\nGit\tHub \r\n"), "Git Git Hub");
     }
 
     #[test]

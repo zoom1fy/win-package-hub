@@ -170,6 +170,27 @@ describe("useAppBootstrap", () => {
     expect(useSessionStore.getState().lastSeq).toBe(10);
     expect(snapshotSpy).toHaveBeenCalledTimes(1);
 
+    // helper_state_changed → session store only: no query invalidation, no snapshot refresh.
+    const invalidationsBefore = invalidateSpy.mock.calls.length;
+    act(() => {
+      handler!(
+        makeEnvelope(11, {
+          type: "helper_state_changed",
+          data: { state: "active", version: "0.1.0", winget_version: "1.9.25200", pid: 4242 },
+        }),
+      );
+    });
+    expect(useSessionStore.getState().helperState).toEqual({
+      state: "active",
+      version: "0.1.0",
+      winget_version: "1.9.25200",
+      pid: 4242,
+    });
+    expect(useSessionStore.getState().lastSeq).toBe(11);
+    expect(useJobsStore.getState().lastSeq).toBe(11);
+    expect(invalidateSpy.mock.calls.length).toBe(invalidationsBefore);
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
+
     // Duplicate / stale seq is ignored entirely (no resync, no state change).
     act(() => {
       handler!(makeEnvelope(10, { type: "resync_required" }));

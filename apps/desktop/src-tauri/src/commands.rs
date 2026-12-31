@@ -11,9 +11,10 @@ use wingui_runtime::{AppService, HistoryQuery, SubmitRequest};
 
 use crate::ipc::{
     parse_batch_id, parse_job_id, parse_provider_id, ApiError, AppSnapshotDto, BatchSnapshotDto,
-    HistoryPageDto, HistoryQueryDto, InstalledPackageDto, JobSnapshotDto, ListInstalledRequestDto,
-    ListUpgradesRequestDto, PackageDetailsDto, PackageRefDto, ProviderStatusDto, SearchRequestDto,
-    SearchResultDto, SettingsDto, SubmitRequestDto, SubmitResultDto, UpgradeCandidateDto,
+    HelperStateDto, HistoryPageDto, HistoryQueryDto, InstalledPackageDto, JobSnapshotDto,
+    ListInstalledRequestDto, ListUpgradesRequestDto, PackageDetailsDto, PackageRefDto,
+    ProviderStatusDto, SearchRequestDto, SearchResultDto, SettingsDto, SubmitRequestDto,
+    SubmitResultDto, UpgradeCandidateDto,
 };
 use crate::state::DesktopState;
 
@@ -220,6 +221,44 @@ pub async fn refresh_provider_status(
 }
 
 // ---------------------------------------------------------------------------------------------
+// Elevated helper
+// ---------------------------------------------------------------------------------------------
+
+/// Returns the current elevated helper state.
+pub fn helper_state_impl(svc: &AppService) -> HelperStateDto {
+    svc.helper_state().into()
+}
+
+/// Stops the elevated helper (`Shutdown`, then terminate if it does not exit in time).
+///
+/// Returns the resulting helper state (`inactive`). Fails with `conflict` while an elevated
+/// job is active; an idle or inactive helper is a no-op.
+pub async fn helper_stop_impl(svc: &AppService) -> Result<HelperStateDto, ApiError> {
+    Ok(svc.helper_stop().await?.into())
+}
+
+/// Stops the elevated helper and returns the resulting state.
+#[tauri::command]
+pub async fn helper_stop(state: State<'_, DesktopState>) -> Result<HelperStateDto, ApiError> {
+    helper_stop_impl(state.service()).await
+}
+
+/// Stops the elevated helper; the next machine-scope job launches a fresh helper (UAC again).
+///
+/// Returns the resulting helper state (`inactive`). Fails with `conflict` while an elevated
+/// job is active.
+pub async fn helper_restart_impl(svc: &AppService) -> Result<HelperStateDto, ApiError> {
+    Ok(svc.helper_restart().await?.into())
+}
+
+/// Stops the elevated helper and returns the resulting state; the next elevated job
+/// launches a fresh helper (UAC again).
+#[tauri::command]
+pub async fn helper_restart(state: State<'_, DesktopState>) -> Result<HelperStateDto, ApiError> {
+    helper_restart_impl(state.service()).await
+}
+
+// ---------------------------------------------------------------------------------------------
 // Jobs and batches
 // ---------------------------------------------------------------------------------------------
 
@@ -411,8 +450,30 @@ mod tests {
         assert_eq!(snapshot.providers[0].id, "fake");
         assert!(snapshot.active_jobs.is_empty());
         assert!(snapshot.batches.is_empty());
+        assert_eq!(snapshot.helper_state, HelperStateDto::Inactive);
+        assert_eq!(helper_state_impl(&svc), HelperStateDto::Inactive);
         assert_eq!(snapshot.settings, get_settings_impl(&svc));
         assert!(list_jobs_impl(&svc).is_empty());
         assert!(list_batches_impl(&svc).is_empty());
+    }
+
+    #[tokio::test]
+    async fn helper_commands_are_noops_while_the_helper_is_inactive() {
+        let dir = wingui_testkit::tempdir();
+        let svc = crate::bootstrap::create_service(dir.path(), crate::bootstrap::RuntimeMode::Fake)
+            .unwrap();
+        assert_eq!(
+            helper_stop_impl(&svc).await.unwrap(),
+            HelperStateDto::Inactive
+        );
+        assert_eq!(
+            helper_restart_impl(&svc).await.unwrap(),
+            HelperStateDto::Inactive
+        );
+        assert_eq!(helper_state_impl(&svc), HelperStateDto::Inactive);
+        assert_eq!(
+            app_snapshot_impl(&svc).helper_state,
+            HelperStateDto::Inactive
+        );
     }
 }

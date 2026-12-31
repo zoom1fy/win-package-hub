@@ -4,7 +4,7 @@ mod queue;
 mod request;
 mod types;
 
-pub use queue::{JobQueue, QueueConfig};
+pub use queue::{execution_lane_for, JobQueue, QueueConfig};
 pub use request::{JobRequest, SubmitRequest, SubmitResult};
 pub(crate) use types::timestamp_to_db;
 pub use types::{

@@ -9,14 +9,24 @@ use common::{
     drain_events, fake_id, package, uninstall, upgrade, upgrade_all, upgrade_all_targets,
     wait_job_state, wait_job_terminal, TestApp, TIMEOUT,
 };
+use helper_proto::{InstallMode as WireInstallMode, Scope as WireScope};
 use wingui_core::{
     BatchId, InstallMode, InstallScope, PackageRef, ProviderError, ProviderId, Version,
 };
 use wingui_runtime::{
-    AppError, AppEvent, BatchKind, BatchSnapshot, BatchState, EventEnvelope, HistoryQuery,
-    JobAction, JobState, SubmitRequest,
+    AppError, AppEvent, BatchKind, BatchSnapshot, BatchState, EventEnvelope, ExecutionLane,
+    HistoryQuery, JobAction, JobState, SubmitRequest,
 };
 use wingui_testkit::{FakeCall, FakeProvider};
+
+/// Re-registers the demo Firefox installation without a known scope so that `UpgradeAll`
+/// computes `InstallScope::Any` for it and keeps the job on the local FakeProvider lane.
+/// (Machine-scope upgrades are routed to the elevated helper and are covered by
+/// `tests/elevated`.)
+fn make_firefox_scope_unknown(app: &TestApp) {
+    app.fake.mark_not_installed("Mozilla.Firefox");
+    app.fake.mark_installed("Mozilla.Firefox", "133.0");
+}
 
 fn batch_events(events: &[EventEnvelope], batch_id: BatchId) -> Vec<BatchSnapshot> {
     events
@@ -31,6 +41,7 @@ fn batch_events(events: &[EventEnvelope], batch_id: BatchId) -> Vec<BatchSnapsho
 #[tokio::test(flavor = "multi_thread")]
 async fn upgrade_all_creates_batch_from_candidates_and_runs_sequentially() {
     let app = TestApp::start_demo().await;
+    make_firefox_scope_unknown(&app);
     app.fake.set_delay(Duration::from_millis(15));
     let mut rx = app.service.subscribe();
 
@@ -151,6 +162,7 @@ async fn upgrade_all_creates_batch_from_candidates_and_runs_sequentially() {
 #[tokio::test(flavor = "multi_thread")]
 async fn upgrade_all_continues_after_a_failure_and_reports_errors() {
     let app = TestApp::start_demo().await;
+    make_firefox_scope_unknown(&app);
     app.fake.mark_installed("7zip.7zip", "24.08");
     // Three candidates now: Git, Firefox, 7zip. The first mutation fails with a retryable error.
     app.fake.fail_next(ProviderError::Download {
@@ -278,6 +290,7 @@ async fn cancel_batch_cancels_queued_jobs_and_the_running_job() {
 #[tokio::test(flavor = "multi_thread")]
 async fn upgrade_all_targets_filter_selects_candidates_and_skips_non_upgradable() {
     let app = TestApp::start_demo().await;
+    make_firefox_scope_unknown(&app);
 
     // Firefox is upgradable; Visual Studio Code is installed at its latest version;
     // 7zip is not installed (no candidate). Only Firefox must be upgraded.
@@ -394,6 +407,7 @@ async fn upgrade_all_without_candidates_or_with_failing_upgrades_call_creates_no
 #[tokio::test(flavor = "multi_thread")]
 async fn upgrade_all_dedupes_already_active_upgrades_and_rejects_conflicts() {
     let app = TestApp::start_demo().await;
+    make_firefox_scope_unknown(&app);
 
     // An active single Upgrade for Git.Git (hangs until cancelled).
     app.fake.hang_next();
@@ -505,14 +519,41 @@ async fn upgrade_all_uses_candidate_scope_and_current_install_settings() {
         assert_eq!(done.state, JobState::Succeeded);
     }
 
+    // The machine-scope Firefox candidate is routed to the elevated helper (through the
+    // fake transport), not to the local provider; 7zip (Unknown -> Any) stays local.
+    let firefox_job = batch.job_ids[0];
+    assert_eq!(
+        app.service.get_job(firefox_job).await.unwrap().execution,
+        ExecutionLane::Elevated
+    );
+    assert_eq!(
+        app.service
+            .get_job(batch.job_ids[1])
+            .await
+            .unwrap()
+            .execution,
+        ExecutionLane::Local
+    );
+    let helper_requests = app.helper.requests();
+    assert_eq!(helper_requests.len(), 1, "only Firefox goes to the helper");
+    let (action, helper_job_id, spec) = &helper_requests[0];
+    assert_eq!(action, "upgrade");
+    assert_eq!(*helper_job_id, firefox_job.as_uuid());
+    assert_eq!(spec.provider, "fake");
+    assert_eq!(spec.id, "Mozilla.Firefox");
+    assert_eq!(spec.source, None);
+    assert_eq!(spec.version.as_deref(), Some("134.0"));
+    assert_eq!(spec.scope, WireScope::Machine);
+    assert_eq!(spec.mode, WireInstallMode::Silent);
+    assert_eq!(spec.install_location, None);
+    assert!(spec.accept_package_agreements);
+    assert!(spec.skip_dependencies);
+
     let requests = app.fake.upgrade_requests();
-    assert_eq!(requests.len(), 3);
-    let firefox = requests
+    assert_eq!(requests.len(), 2, "Git (User) and 7zip (Any) stayed local");
+    assert!(requests
         .iter()
-        .find(|request| request.package.id == "Mozilla.Firefox")
-        .expect("Firefox upgrade request");
-    assert_eq!(firefox.scope, InstallScope::Machine);
-    assert_eq!(firefox.version, Some(Version::new("134.0")));
+        .all(|request| request.package.id != "Mozilla.Firefox"));
     let sevenzip = requests
         .iter()
         .find(|request| request.package.id == "7zip.7zip")
@@ -523,11 +564,9 @@ async fn upgrade_all_uses_candidate_scope_and_current_install_settings() {
         "Unknown scope falls back to Any"
     );
     assert_eq!(sevenzip.version, Some(Version::new("24.09")));
-    for request in &requests[1..] {
-        assert_eq!(request.mode, InstallMode::Silent);
-        assert!(request.accept_package_agreements);
-        assert!(request.skip_dependencies);
-    }
+    assert_eq!(sevenzip.mode, InstallMode::Silent);
+    assert!(sevenzip.accept_package_agreements);
+    assert!(sevenzip.skip_dependencies);
 
     // Settings are read again on the next submit, including for `UpgradeAll` with targets.
     let mut settings = app.service.get_settings();
@@ -544,12 +583,12 @@ async fn upgrade_all_uses_candidate_scope_and_current_install_settings() {
     let done = wait_job_terminal(&app.service, result.batch.unwrap().job_ids[0]).await;
     assert_eq!(done.state, JobState::Succeeded);
     let requests = app.fake.upgrade_requests();
-    assert_eq!(requests.len(), 4);
-    assert_eq!(requests[3].package, package("Git.Git"));
-    assert_eq!(requests[3].scope, InstallScope::User);
-    assert_eq!(requests[3].mode, InstallMode::Interactive);
-    assert!(!requests[3].accept_package_agreements);
-    assert!(!requests[3].skip_dependencies);
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[2].package, package("Git.Git"));
+    assert_eq!(requests[2].scope, InstallScope::User);
+    assert_eq!(requests[2].mode, InstallMode::Interactive);
+    assert!(!requests[2].accept_package_agreements);
+    assert!(!requests[2].skip_dependencies);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -602,6 +641,7 @@ async fn cancelling_one_job_of_a_batch_does_not_hang_and_updates_batch_state() {
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelling_the_running_batch_job_lets_the_next_job_finish() {
     let app = TestApp::start_demo().await;
+    make_firefox_scope_unknown(&app);
     app.fake.hang_next(); // the first upgrade (Git) hangs until cancelled
     let result = app.service.submit(upgrade_all()).await.unwrap();
     let batch = result.batch.unwrap();
