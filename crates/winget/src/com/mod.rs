@@ -5,6 +5,7 @@
 //! Do not edit `bindings.rs` by hand; run `scripts/gen-winget-bindings.ps1`.
 
 pub(crate) mod classes;
+pub(crate) mod mutate;
 pub(crate) mod session;
 pub(crate) mod util;
 

@@ -46,6 +46,16 @@ pub(crate) const CLSID_PACKAGE_MATCH_FILTER: GUID =
 pub(crate) const CLSID_CREATE_COMPOSITE_PACKAGE_CATALOG_OPTIONS: GUID =
     GUID::from_u128(0x5265_34b8_7e46_47c8_8416_b168_5c32_7d37);
 
+/// `Microsoft.Management.Deployment.InstallOptions`
+/// (`1095F097-EB96-453B-B4E6-1613637F3B14`, prod CLSID from winget-cli `Factory.cpp`).
+pub(crate) const CLSID_INSTALL_OPTIONS: GUID =
+    GUID::from_u128(0x1095_f097_eb96_453b_b4e6_1613_637f_3b14);
+
+/// `Microsoft.Management.Deployment.UninstallOptions`
+/// (`E1D9A11E-9F85-4D87-9C17-2B93143ADB8D`, prod CLSID from winget-cli `Factory.cpp`).
+pub(crate) const CLSID_UNINSTALL_OPTIONS: GUID =
+    GUID::from_u128(0xe1d9_a11e_9f85_4d87_9c17_2b93_143a_db8d);
+
 /// Activates an out-of-proc class through its CLSID and returns its default interface.
 pub(crate) fn activate<T: Interface>(
     clsid: &GUID,

@@ -60,7 +60,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   `installed --limit 10`; `cargo test -p wingui-winget`; clippy/fmt.
 - **Выход:** рабочий read-only доступ к winget через COM без CLI-парсинга.
 
-### T0.3. Winget COM: мутации, прогресс, отмена, конкурентность — `[~]`
+### T0.3. Winget COM: мутации, прогресс, отмена, конкурентность — `[x]`
 - **Зависимости:** T0.2.
 - **Задача:** в PoC/провайдере реализовать `InstallPackageAsync`/`UninstallPackageAsync`/
   `UpgradePackageAsync` с прогрессом (`InstallProgress`), `Cancel()`, маппингом
@@ -166,7 +166,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 
 ## Фаза 2. Winget: чтение и онбординг
 
-### T2.1. `winget` provider (read side) — `[ ]`
+### T2.1. `winget` provider (read side) — `[~]`
 - **Зависимости:** T1.1, T0.2.
 - **Задача:** на базе PoC реализовать `WingetProvider`: COM-актор (MTA-поток, очередь
   команд, таймауты), `status()` (версия, источники, health, минимальная версия),
@@ -376,4 +376,5 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 | 2026-12-31 | T1.1 | `cargo test -p wingui-core` — 34 passed; clippy/fmt ok | 733724f |
 | 2026-12-31 | T0.4 | proto 29 + platform-win 14 + helper 12 tests passed; clippy/fmt ok; manifest requireAdministrator в exe; UAC-смоук manual (T4.4) | 3559e54 |
 | 2026-12-31 | T0.2 | winget COM read PoC: version/sources/search/installed/upgrades работают; live-тест ok; WinMD обязателен рядом с exe; 8 unit + live; clippy/fmt ok | 578657f |
-| 2026-12-31 | T1.2 | runtime 23 unit + 62 integration + 2 doc; testkit 3 unit + 5 integration + 1 doc — всё ok; clippy/fmt ok | см. `feat(runtime)` |
+| 2026-12-31 | T1.2 | runtime 23 unit + 62 integration + 2 doc; testkit 3 unit + 5 integration + 1 doc — всё ok; clippy/fmt ok | e4e87f4 |
+| 2026-12-31 | T0.3 | мутации COM: install→uninstall ripgrep (user scope) ok, отмена на Downloading (1000/1500 мс) → Cancelled, чтения во время install отвечают; 20 unit + doc; тестовый пакет удалён, следов нет; clippy/fmt ok | см. `feat(winget-mutations)` |

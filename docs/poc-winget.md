@@ -1,6 +1,8 @@
-# PoC T0.2: read-only доступ к winget через COM API
+# PoC T0.2–T0.3: winget через COM API (чтение, мутации, прогресс, отмена)
 
-Дата проверки: 2026-12-31 (UTC). Статус: выполнено, read-only доступ подтверждён.
+Дата проверки: 2026-12-31 (UTC). Статус: T0.2 (read-only доступ) и T0.3 (мутации, прогресс,
+отмена, конкурентность) выполнены. Разделы 1–9 описывают T0.2; результаты T0.3 — в
+разделе 10.
 
 ## 1. Окружение
 
@@ -103,22 +105,34 @@
 
 - `crates/winget` (`wingui-winget`):
   - `src/com/bindings.rs` — сгенерированные привязки (не редактировать вручную);
-  - `src/com/classes.rs` — CLSID/IID и `activate::<T>()` через `CoCreateInstance`;
+  - `src/com/classes.rs` — CLSID/IID и `activate::<T>()` через `CoCreateInstance`
+    (в T0.3 добавлены CLSID `InstallOptions` и `UninstallOptions`);
   - `src/com/session.rs` — `ComSession`: владеет `PackageManager`, кэширует описание
     источников и подключённые композитные каталоги, выполняет все COM-вызовы;
+  - `src/com/mutate.rs` — (T0.3) `install`/`uninstall`/`upgrade`: резолв пакета/версии,
+    заполнение `InstallOptions`/`UninstallOptions`, WinRT async с прогрессом и отменой,
+    маппинг `InstallResult`/`UninstallResult` в публичный `MutationOutcome`;
   - `src/com/util.rs` — преобразование ошибок/статусов, nullable-результаты, обход
     `IVectorView<T>` по индексу;
-  - `src/client.rs` — публичный `WingetClient`: отдельный OS-поток `winget-com` с MTA,
-    команды через `std::sync::mpsc`, результат через oneshot-канал; при `Drop` канал
-    закрывается, поток освобождает COM-объекты и вызывает `CoUninitialize`;
-  - `src/dto.rs`, `src/error.rs` — публичные DTO (`SourceInfo`, `PackageHit`, `InstalledHit`,
-    `UpgradeHit`, `ListResult<T>`, `SourceAgreement`, `SourceOrigin`) и `WingetError`
-    (COM HRESULT, статусы `Connect`/`FindPackages`, `InvalidArgument`, `NoUsableSources`,
-    `WorkerUnavailable`). Публичный API не зависит от биндингов и `windows-*` типов.
+  - `src/client.rs` — публичный `WingetClient`: read-only OS-поток `winget-com-read` с MTA
+    и ленивый поток мутаций `winget-com-mutate` со своей `ComSession`; команды через
+    `std::sync::mpsc`, результат через oneshot-канал; при `Drop` каналы закрываются,
+    потоки освобождают COM-объекты и вызывают `CoUninitialize`;
+  - `src/mutation.rs` — (T0.3) публичные DTO мутаций (`MutationOptions`,
+    `UninstallOptions`, `MutationScope`, `MutationMode`, `MutationProgress`,
+    `MutationPhase`, `MutationStatus`, `MutationOutcome`), `CancelToken`,
+    `MutationContext` и чистые функции маппинга статусов;
+  - `src/dto.rs`, `src/error.rs` — публичные DTO чтения (`SourceInfo`, `PackageHit`,
+    `InstalledHit`, `UpgradeHit`, `ListResult<T>`, `SourceAgreement`, `SourceOrigin`) и
+    `WingetError` (COM HRESULT, статусы `Connect`/`FindPackages`, `InvalidArgument`,
+    `NoUsableSources`, `SourceNotFound`, `PackageNotFound`, `PackageNotInstalled`,
+    `VersionNotFound`, `LogPath`, `WorkerUnavailable`). Публичный API не зависит от
+    биндингов и `windows-*` типов.
 - `apps/winget-poc` — тонкий CLI (`version`, `sources`, `search <q> [--limit N]`,
-  `installed [--limit N]`, `upgrades`); парсинг аргументов на `std::env::args`, вывод
-  таблицами, консоль переключается в UTF-8 (`SetConsoleOutputCP(65001)`). `build.rs`
-  кладёт WinMD рядом с exe.
+  `installed [--limit N]`, `upgrades`, а с T0.3 — `install`, `uninstall`, `upgrade` с
+  прогрессом, `--cancel-after-ms`, `--log`, `--probe-reads`); парсинг аргументов на
+  `std::env::args`, вывод таблицами, консоль переключается в UTF-8
+  (`SetConsoleOutputCP(65001)`). `build.rs` кладёт WinMD рядом с exe.
 - `crates/winget/tests/live.rs` — `#[ignore]` live-smoke (запуск:
   `cargo test -p wingui-winget --test live -- --ignored --nocapture`).
 
@@ -131,6 +145,10 @@ list_sources(&self) -> Result<Vec<SourceInfo>, WingetError>
 search(&self, query: &str, limit: u32) -> Result<ListResult<PackageHit>, WingetError>
 installed(&self, limit: u32) -> Result<ListResult<InstalledHit>, WingetError>
 upgrades(&self) -> Result<ListResult<UpgradeHit>, WingetError>
+// T0.3:
+install(&self, id: &str, source: Option<&str>, options: &MutationOptions, context: &MutationContext) -> Result<MutationOutcome, WingetError>
+uninstall(&self, id: &str, source: Option<&str>, options: &UninstallOptions, context: &MutationContext) -> Result<MutationOutcome, WingetError>
+upgrade(&self, id: &str, source: Option<&str>, options: &MutationOptions, context: &MutationContext) -> Result<MutationOutcome, WingetError>
 ```
 
 ## 5. Подтверждённые COM-вызовы и поведение
@@ -340,15 +358,17 @@ upgrades(&self) -> Result<ListResult<UpgradeHit>, WingetError>
   неиспользуемые `windows = "0.61"` / `windows-core = "0.61"`; `wingui-winget` использует
   `windows-core` и соседние крейты `0.101` (их требует `windows-bindgen 0.104`). При
   добавлении Windows-зависимостей в другие крейты версии нужно унифицировать.
-- **Отсутствие таймаутов/отмены чтения** и синхронный характер вызовов: для T2.1
-  обернуть вызовы в `spawn_blocking`/асинхронный фасад, для T0.3 — перейти на
-  `FindPackagesAsync`/`InstallPackageAsync` с `Cancel` и прогрессом.
+- **Отсутствие таймаутов/отмены чтения** и синхронный характер вызовов: мутации уже
+  идут через `InstallPackageAsync`/`UninstallPackageAsync`/`UpgradePackageAsync` с
+  прогрессом и `Cancel` (T0.3, §10), а чтения по-прежнему синхронные (`FindPackages`) и
+  выполняются на отдельном read-воркере. Для T2.1 обернуть вызовы в
+  `spawn_blocking`/асинхронный фасад и при необходимости добавить таймауты чтения.
 
 ## 9. Проверочные команды
 
 ```powershell
 pwsh scripts/gen-winget-bindings.ps1
-cargo fmt --all -- --check
+cargo fmt -p wingui-winget -p winget-poc -- --check
 cargo clippy -p wingui-winget -p winget-poc --all-targets -- -D warnings
 cargo test -p wingui-winget
 cargo test -p wingui-winget --test live -- --ignored --nocapture
@@ -357,4 +377,281 @@ cargo run -p winget-poc -- sources
 cargo run -p winget-poc -- search git --limit 10
 cargo run -p winget-poc -- installed --limit 10
 cargo run -p winget-poc -- upgrades
+# T0.3 (мутации — только для заранее выбранного безопасного тестового пакета!):
+cargo run -p winget-poc -- install <id> --source winget --scope user --silent --accept-agreements
+cargo run -p winget-poc -- install <id> --source winget --scope user --silent --accept-agreements --cancel-after-ms 1000
+cargo run -p winget-poc -- install <id> --source winget --scope user --silent --accept-agreements --probe-reads 2
+cargo run -p winget-poc -- uninstall <id> --source winget --scope user --silent
+cargo run -p winget-poc -- upgrade <id> --source winget --scope user --silent --accept-agreements
 ```
+
+## 10. T0.3: мутации, прогресс, отмена, конкурентность
+
+Дата проверки: 2026-12-31 (UTC). Окружение то же, что в §1 (Windows 10 25H2 x64,
+winget 1.30.320, WinMD 1.29.380, medium IL, без UAC). Тестовый пакет —
+`BurntSushi.ripgrep.MSVC` (portable zip, 1 782 487 байт, версия 16.0.0): перед тестами
+проверено, что он не установлен (`winget list --id BurntSushi.ripgrep.MSVC --exact` —
+«не найдены», `winget-poc installed --limit 0` — нет совпадений). Другие пакеты не
+устанавливались и не изменялись; machine-scope не использовался.
+
+### 10.1. Что реализовано
+
+**Публичный API `crates/winget`** (`src/mutation.rs`, реэкспорт из `lib.rs`):
+
+- `MutationOptions { version: Option<String>, scope: MutationScope, mode: MutationMode,
+  install_location: Option<String>, accept_package_agreements: bool,
+  skip_dependencies: bool, log_path: Option<PathBuf>, correlation_data: Option<String> }`
+  для `install`/`upgrade`; `UninstallOptions { scope, mode, log_path, correlation_data }`
+  для `uninstall`.
+- `MutationScope::{Any, User, Machine}` → `PackageInstallScope::{Any, User, System}` /
+  `PackageUninstallScope::{Any, User, System}`; `MutationMode::{Default, Silent,
+  Interactive}` → `PackageInstallMode`/`PackageUninstallMode`.
+- `MutationContext { cancel: CancelToken, progress: Arc<dyn Fn(MutationProgress) + Send +
+  Sync> }` — совместим с будущим `OpCtx` (cancel + progress sink), без зависимости от
+  `wingui-core`. `CancelToken::cancel()` можно вызывать из любого потока.
+- `MutationProgress { phase: MutationPhase, raw_state: i32, bytes_downloaded,
+  bytes_required, download_fraction, install_fraction }`; `MutationPhase` покрывает
+  `Queued/Downloading/Installing/PostInstall/Finished/Uninstalling/PostUninstall/Unknown`.
+- `MutationOutcome { status: MutationStatus, installed_version, reboot_required,
+  extended_error_code, installer_error_code, message, log_path, correlation_data }`.
+- `MutationStatus`: `Success`, `BlockedByPolicy`, `CatalogError`, `InternalError`,
+  `InvalidOptions`, `DownloadError`, `InstallError`, `UninstallError`, `ManifestError`,
+  `NoApplicableInstallers`, `NoApplicableUpgrade`, `PackageAgreementsNotAccepted`,
+  `Cancelled`, `Unknown(i32)`. Маппинг — чистые функции
+  `MutationStatus::from_install_status(i32)` / `from_uninstall_status(i32)`; unit-тесты
+  покрывают все значения, плюс тест сверяет числа со сгенерированными
+  `InstallResultStatus`/`UninstallResultStatus`. Не-`Success` статусы winget возвращаются
+  как `Ok(MutationOutcome)`; `Err(WingetError)` — только транспорт/COM/валидация/поиск
+  пакета (`SourceNotFound`, `PackageNotFound`, `PackageNotInstalled`,
+  `VersionNotFound`, `LogPath`, `InvalidArgument`).
+- `WingetClient::{install, uninstall, upgrade}(id, source, options, context)`.
+
+**COM-слой** (`src/com/mutate.rs`, `src/com/session.rs`, `src/com/classes.rs`):
+
+- `InstallOptions`/`UninstallOptions` создаются через `CoCreateInstance(CLSID,
+  CLSCTX_LOCAL_SERVER)` с prod-CLSID из winget-cli `Factory.cpp`:
+  `InstallOptions = 1095F097-EB96-453B-B4E6-1613637F3B14`,
+  `UninstallOptions = E1D9A11E-9F85-4D87-9C17-2B93143ADB8D` (аналогично §3.1).
+- Резолв пакета: `install` — точное совпадение `CatalogPackage.Id` в каталоге явного
+  источника (id/name без учёта регистра; `SourceNotFound` если источника нет) или в
+  composite удалённых источников; `--version` — поиск `PackageVersionId` в
+  `CatalogPackage.AvailableVersions` (точное совпадение `Version()`) и
+  `InstallOptions.SetPackageVersionId`. `uninstall`/`upgrade` — установленный пакет из
+  composite `LocalCatalogs` (или из composite `LocalCatalogs` только с указанным
+  источником), с проверкой наличия `InstalledVersion`; для `upgrade --version` версия
+  берётся из `AvailableVersions` установленного пакета, fallback — из удалённого пакета.
+- Заполняются: `PackageVersionId`, `PreferredInstallLocation`, `PackageInstallScope`,
+  `PackageInstallMode`, `LogOutputPath`, `CorrelationData`; `AcceptPackageAgreements`
+  (`IInstallOptions5`) и `SkipDependencies` (`IInstallOptions6`) — только когда
+  соответствующий флаг `true` (совместимость со старыми winget); у uninstall —
+  `PackageUninstallMode`, `LogOutputPath`, `CorrelationData` и `PackageUninstallScope`
+  (`IUninstallOptions2`) при scope != Any.
+- `LogOutputPath`: по умолчанию `%TEMP%\wingui-poc-logs\<id>-<unix_ms>-<seq>.log`
+  (каталог создаётся, путь абсолютный; `--log PATH` задаёт свой путь).
+- `CorrelationData`: по умолчанию `{"job_id":"poc-<uuid v7>"}`; переданный JSON
+  проверяется `serde_json` (должен быть JSON-объект).
+- Прогресс: `IAsyncOperationWithProgress::SetProgress(AsyncOperationProgressHandler)`;
+  колбэк вызывается из COM/RPC-потока, паника внутри пользовательского колбэка
+  перехватывается (`catch_unwind`), чтобы не разворачиваться через COM-границу.
+- Завершение: `SetCompleted(AsyncOperationWithProgressCompletedHandler)` → mpsc-канал;
+  рабочий поток мутаций ждёт события с `recv_timeout(20 мс)`, проверяя `CancelToken`.
+- Отмена: при установленном `CancelToken` вызывается `IAsyncInfo::Cancel()` у
+  `IAsyncOperationWithProgress`; результат классифицируется как `Cancelled`, если
+  `IAsyncInfo.Status == Canceled` либо `GetResults()` вернул `E_ABORT`/
+  `HRESULT_FROM_WIN32(ERROR_CANCELLED)` после запроса отмены. Если токен сброшен до
+  старта операции, возвращается `Cancelled` без запуска COM-операции.
+- Ошибки после старта операции (например, сбой `SetProgress`/`SetCompleted`) вызывают
+  `Cancel()`, чтобы не оставить установку без управления.
+- `installed_version` после успешного install/upgrade — best-effort чтение из
+  локального composite-каталога (с одним переподключением при неудаче).
+
+**Конкурентность** (`src/client.rs`): `WingetClient` теперь владеет двумя воркерами:
+
+- `winget-com-read` — постоянный read-only MTA-поток со своей `ComSession`; на него идут
+  `version/list_sources/search/installed/upgrades`;
+- `winget-com-mutate` — создаётся лениво при первой мутации, имеет собственную
+  `ComSession` (`PackageManager`, кэши каталогов); мутации выполняются на нём
+  последовательно (очередь), поэтому чтения не стоят в очереди за мутацией.
+
+**CLI `apps/winget-poc`** (`src/mutation_cli.rs`): `install`, `uninstall`, `upgrade` с
+флагами из задания, `--cancel-after-ms N` (таймер дергает `token.cancel()`), `--log PATH`
+и `--probe-reads N` (фоновый поток во время мутации делает `search`/`installed` тем же
+клиентом и отдельным `WingetClient`). Прогресс печатается при смене фазы, смене шага 5%
+или раз в 400 мс; в итоге выводятся статус, коды, reboot, версия, correlation data, путь
+лога (создан ли файл/размер), время, число событий по фазам. Коды выхода: 0 — Success,
+3 — Cancelled, 1 — иной статус/ошибка, 2 — ошибка аргументов.
+
+### 10.2. Сценарий A: install → uninstall
+
+Команда установки:
+
+```powershell
+.\target\debug\winget-poc.exe install BurntSushi.ripgrep.MSVC --source winget --scope user --silent --accept-agreements
+```
+
+Первый прогон (Success, 4242 мс, 7 событий прогресса):
+
+| # | t, с | Фаза | Загрузка | Установка |
+|---|---|---|---|---|
+| 1 | 0.49 | Downloading | 0.0% (0/0 байт) | 0.0% |
+| 2 | 2.33 | Downloading | 41.2% (733 911 / 1 782 487) | 0.0% |
+| 3 | 2.54 | Downloading | 100.0% (1 782 487 / 1 782 487) | 0.0% |
+| 4 | 2.60 | Installing | 100% | 0.0% |
+| 5 | 2.61 | Installing | 100% | 100.0% |
+| 6 | 3.09 | Installing | 100% | 100.0% |
+| 7 | 3.15 | PostInstall | 100% | 100.0% |
+
+Итог: `Success`, `installed_version = 16.0.0`, `reboot_required = false`,
+`installer_error_code = 0`, `extended_error_code = None`, correlation data вернулся от
+winget: `{"job_id":"poc-01a2cc54-acf1-740a-90a6-6d58e4914468"}`. События `Queued` и
+`Finished` сервер не присылал (маппинг для них есть в `MutationPhase`). Повторные прогоны
+— 2760–2813 мс; события Installing/PostInstall могут приходить чаще и подавляться в
+выводе CLI (в сводке считаются все).
+
+Проверка после установки:
+
+- `winget list --id BurntSushi.ripgrep.MSVC --exact` → `RipGrep MSVC  BurntSushi.ripgrep.MSVC  16.0.0  winget`;
+- `winget-poc installed --limit 0` → строка `RipGrep MSVC … BurntSushi.ripgrep.MSVC 16.0.0 … winget`.
+
+Установка с явной версией (`--version 16.0.0`) — `Success`, 2760 мс, 7 событий
+(`Downloading=3`, `Installing=3`, `PostInstall=1`), `installed_version = 16.0.0`:
+подтверждает работу `PackageVersionId` из `AvailableVersions` (`winget show --versions`
+показывает 16.0.0, 15.2.0, 15.1.0, …).
+
+Деинсталляция:
+
+```powershell
+.\target\debug\winget-poc.exe uninstall BurntSushi.ripgrep.MSVC --source winget --scope user --silent
+```
+
+`Success`, 286 мс (повтор 295 мс), 3 события: `Uninstalling=2` (0.0% → 100.0%,
+`install_fraction` несёт `UninstallationProgress`), `PostUninstall=1`, correlation data
+вернулся. Вариант без `--source` (composite `LocalCatalogs` с `msstore` + `winget`) —
+`Success`, 387 мс. После каждого удаления `winget list --id … --exact` → «Не найдены
+установленные пакеты…», `winget-poc installed --limit 0` — совпадений нет.
+
+Безопасная проверка `upgrade` на только что установленном последнем 16.0.0:
+`upgrade BurntSushi.ripgrep.MSVC --source winget --scope user --silent
+--accept-agreements` → `Ok(MutationOutcome)` со статусом `NoApplicableUpgrade`
+(`extended_error_code = 0x8A15004F`, `installer_error_code = 0`), 516 мс, событий
+прогресса нет, пакет не изменён. Это подтверждает и путь `UpgradePackageAsync`, и
+маппинг `NoApplicableUpgrade`.
+
+Проверенные ошибки валидации/резолва (до запуска установки): несуществующий источник →
+`SourceNotFound`; несуществующий id → `PackageNotFound`; несуществующая версия →
+`VersionNotFound`; `uninstall` неустановленного пакета → `PackageNotInstalled`
+(все — `Err(WingetError)`, код выхода 1).
+
+**`LogOutputPath`**: опция принимается COM-сервером без ошибки, путь передаётся
+абсолютным (`%TEMP%\wingui-poc-logs\BurntSushi.ripgrep.MSVC-<unix_ms>-<seq>.log`), но для
+portable zip-пакета winget **не создаёт файл лога**: каталог `%TEMP%\wingui-poc-logs`
+существует (создан клиентом) и остался пустым после install и uninstall. Для portable
+пакетов установщик не запускается, поэтому лог winget не пишет; фактическое содержимое
+лога нужно проверить на installer-based пакете в VM (T3.1). `LogOutputPath` также не
+входит в `InstallResult`, поэтому в `MutationOutcome.log_path` возвращается
+запрошенный/подготовленный путь, а не подтверждение создания файла.
+
+### 10.3. Сценарий B: отмена
+
+1. Отмена на фазе загрузки, `--cancel-after-ms 1000`:
+
+```powershell
+.\target\debug\winget-poc.exe install BurntSushi.ripgrep.MSVC --source winget --scope user --silent --accept-agreements --cancel-after-ms 1000
+```
+
+- прогресс: 1 событие — `Downloading 0.0%` на t=0.21 с;
+- отмена запрошена на t=1.00 с, итог `Cancelled` на t=1.017 с (1017 мс), код выхода 3;
+- события прогресса: 1 (`Downloading=1`), установленная версия отсутствует;
+- после отмены: `winget list --id … --exact` → пакет не найден, `winget-poc installed`
+  — совпадений нет. Установщик не запускался (фаза Installing не наступала).
+
+2. Отмена в середине загрузки, `--cancel-after-ms 1500`: прогресс `Downloading 0.0%`
+   (0.19 с) → `Downloading 41.2%` (733 911 / 1 782 487, 1.46 с) → отмена на 1.50 с →
+   `Cancelled` на 1.510 с, 2 события, пакет отсутствует.
+
+3. Отмена до старта операции, `--cancel-after-ms 0`: `Cancelled`, 5 мс, 0 событий
+   прогресса, COM-операция не запускалась, пакет отсутствует.
+
+Во всех случаях WinRT-операция завершилась в состоянии `Canceled` (классифицировано по
+`IAsyncInfo.Status`), задержка между `Cancel()` и завершением — 10–17 мс. Отмена в фазе
+`Installing` намеренно не тестировалась (риск частично установленного portable-пакета);
+поведение установщика после `Cancel()` в installer-фазе зависит от типа установщика и
+должно проверяться в VM в T3.1.
+
+### 10.4. Сценарий C: конкурентность чтения во время мутации
+
+```powershell
+.\target\debug\winget-poc.exe install BurntSushi.ripgrep.MSVC --source winget --scope user --silent --accept-agreements --probe-reads 2
+```
+
+Во время установки (прогресс `Downloading` с 0.18 с, `Installing` с 1.77 с, итог
+`Success` в 2.81 с) фоновый поток (`--probe-reads 2`) выполнил:
+
+| t начала, с | Клиент / вызов | Результат | Время |
+|---|---|---|---|
+| 0.00 | тот же `WingetClient`, `search("git", 3)` | 3 результата | 517 мс |
+| 0.68 | тот же `WingetClient`, `installed(3)` | 3 записи | 156 мс |
+| 1.65 | отдельный `WingetClient`, `search("git", 2)` | 2 результата | 975 мс |
+| 1.65 | тот же `WingetClient`, `search("git", 3)` | 3 результата | 394 мс |
+| 2.11 | тот же `WingetClient`, `installed(3)` | 3 записи | 66 мс |
+| 2.47 | отдельный `WingetClient`, `search("git", 2)` | 2 результата | 356 мс |
+
+Вывод: `FindPackages` (синхронный и `FindPackagesAsync`) из другого потока/другой
+`ComSession`/другого `WingetClient` **выполняется во время незавершённого
+`InstallPackageAsync`** — и на том же экземпляре `WingetClient` (read-воркер), и на
+отдельном клиенте. Блокировок и ошибок COM не наблюдалось; замер единичный (2 раунда на
+машине, сеть нестабильна — 356–975 мс на search из-за `msstore`/сети), но факт
+параллельного ответа во время фаз `Downloading`/`Installing` зафиксирован. После
+установки пакет проверен и удалён (`uninstall` → `Success`), см. §10.5.
+
+Архитектурный вывод: держать чтение и мутации на **разных воркерах с разными
+`ComSession`** (как сделано в `WingetClient`), не отправлять чтения в очередь
+мутационного воркера. Мутации при этом сериализуются на mutation-воркере (эквивалент
+семафора 1). Для T2.1/T3.1 отдельный read-only COM-воркер нужен (или пул), а не одна
+общая очередь команд.
+
+### 10.5. Очистка и итоговое состояние машины
+
+После всех сценариев (включая отмены и конкурентный прогон):
+
+- `winget list --id BurntSushi.ripgrep.MSVC --exact` → «Не найдены установленные
+  пакеты, соответствующие введенным условиям»;
+- `winget-poc installed --limit 0 | Select-String 'BurntSushi|ripgrep'` → 0 совпадений;
+- в `%LOCALAPPDATA%\Microsoft\WinGet\Packages` и `…\WinGet\Links` записей
+  `ripgrep`/`rg` не осталось; процессов `winget` не осталось;
+- пустой каталог `%TEMP%\wingui-poc-logs`, созданный клиентом, удалён;
+- пакеты `sharkdp.fd`, `jqlang.jq`, `sharkdp.bat`, `mikefarah.yq` не устанавливались
+  (проверено `winget list --id … --exact` — не найдены); существующие пакеты
+  пользователя не обновлялись и не удалялись; machine-scope не использовался.
+
+### 10.6. Выводы для T2.1 / T3.1
+
+- **Переиспользовать** `MutationOptions`/`UninstallOptions`/`MutationContext`/
+  `CancelToken`/`MutationOutcome` как основу запросов провайдера и `OpCtx`; прогресс
+  колбэка приходит из COM/RPC-потока, поэтому в runtime его нужно быстро перекладывать
+  в канал/события и коалесцировать (UI не должен получать спам).
+- **Отмена** работает штатно через `IAsyncInfo::Cancel()` на `IAsyncOperationWithProgress`;
+  опрос `CancelToken` раз в 20 мс в воркере достаточен (задержка отмены 10–17 мс).
+  Отменённая операция — это `Ok(MutationOutcome)` со статусом `Cancelled`, а не
+  `Err`; UI должен показывать «отменено», а не ошибку. Отмена в installer-фазе требует
+  отдельной проверки в VM (T3.1).
+- **Отдельный read-воркер обязателен**: одна очередь команд заблокировала бы поиск на
+  время установки. Две `ComSession` в одном процессе (и разные `WingetClient`) работают
+  с out-of-proc сервером одновременно.
+- **Коды winget `0x8A15xxxx`** не форматируются `FormatMessage` (текст пустой) —
+  `message` содержит имя статуса и hex-код; для UI нужен собственный словарь
+  объяснений/рекомендаций по `MutationStatus` + кодам.
+- **`LogOutputPath`** для portable-пакетов файл не создаёт (проверено); для
+  installer-based пакетов и фактического содержимого лога нужна проверка в VM. В
+  `MutationOutcome.log_path` возвращается запрошенный путь; наличие файла проверяет
+  вызывающая сторона.
+- **Ограничения**: `installed_version` после install/upgrade — best-effort чтение
+  локального composite-каталога (может вернуть `None`); `upgrade --version` и
+  `--location`/`--skip-dependencies` не проверялись на реальном обновлении (только
+  `NoApplicableUpgrade` на последней версии и установка с `--version`); machine-scope
+  не проверялся (нужен elevated helper); чтения по-прежнему синхронные и без таймаута —
+  для T2.1 стоит обернуть их в `spawn_blocking`/добавить таймауты; новый статус/код от
+  будущих версий winget попадёт в `MutationStatus::Unknown(i32)`/`MutationPhase::Unknown`.
+- **Найдено попутно**: `IInstallOptions5`/`IInstallOptions6` и `IUninstallOptions2`
+  доступны в 1.30.320, но касты выполняются только при необходимости (true/не Any),
+  чтобы не ломать установку на более старых сборках winget.
