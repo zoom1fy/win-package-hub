@@ -4342,12 +4342,18 @@ dependencies = [
 name = "wingui-helper"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "embed-resource",
+ "serde_json",
  "thiserror 2.0.28",
  "tokio",
+ "tokio-util",
  "uuid",
+ "wingui-core",
  "wingui-helper-proto",
  "wingui-platform-win",
+ "wingui-testkit",
+ "wingui-winget",
 ]
 
 [[package]]

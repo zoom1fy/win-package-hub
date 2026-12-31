@@ -17,19 +17,31 @@
 //! still being served (or just closed) does not observe
 //! `ERROR_FILE_NOT_FOUND`.
 //!
-//! # Security (T0.4 spike)
+//! # Security (T4.1)
 //!
-//! Pipe instances are created with `CreateNamedPipeW`'s default security
-//! descriptor, i.e. the default DACL of the process token (the current user
-//! in non-elevated tests, the elevated administrator when launched through
-//! UAC). The helper does not yet restrict the pipe to the interactive user +
-//! administrators, does not impersonate the client and does not verify the
-//! peer's SID/signature. T4.1 will create the pipe through
-//! `ServerOptions::create_with_security_attributes_raw` with an explicit
-//! `SECURITY_ATTRIBUTES`/DACL and add `ImpersonateNamedPipeClient`; see the
-//! `TODO(T4.1)` note in [`PipeServer::bind_with_limit`].
+//! [`PipeServer::bind_for_sid`] / [`PipeServer::bind_with_security`] create
+//! every pipe instance with an explicit `SECURITY_ATTRIBUTES` whose DACL is
+//! built by [`PipeSecurity`]: the client user SID gets
+//! `GENERIC_READ | GENERIC_WRITE`, `SYSTEM` and `Administrators` get full
+//! access, and no `Everyone`/`Authenticated Users` ACE is present. The SID is
+//! validated with `ConvertStringSidToSidW` before it is embedded into SDDL.
+//! [`PipeServer::bind`] keeps the default process DACL for transport tests.
+//!
+//! After a client connects and sends its first frame, the server can inspect
+//! the peer via [`PipeConnection::client_sid`]
+//! (`ImpersonateNamedPipeClient` + `OpenThreadToken` + `RevertToSelf`) and
+//! [`PipeConnection::client_process_id`]. Authenticode signature verification
+//! of the client image is not implemented yet (T4.4/T6.1).
+//!
+//! # Half-duplex split
+//!
+//! [`PipeConnection::into_split`] and [`PipeClient::into_split`] split an
+//! endpoint into independent read and write halves so a reader task can await
+//! incoming frames while a writer task sends outgoing frames concurrently.
 
 use std::io;
+use std::mem::size_of;
+use std::os::windows::io::AsRawHandle;
 use std::time::Duration;
 
 use helper_proto::{
@@ -37,10 +49,15 @@ use helper_proto::{
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use tokio::io::{ReadHalf, WriteHalf};
 use tokio::net::windows::named_pipe::{
     ClientOptions, NamedPipeClient, NamedPipeServer, PipeMode, ServerOptions,
 };
 use tokio::time::{sleep, timeout, Instant};
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Security::SECURITY_ATTRIBUTES;
+
+use crate::security::{client_process_id, impersonate_client_sid, PipeSecurity, SecurityError};
 
 /// How long [`PipeClient::connect`] waits between attempts while the pipe is
 /// missing or all instances are busy.
@@ -84,12 +101,44 @@ pub fn resolve_pipe_path(pipe_name: &str) -> io::Result<String> {
 }
 
 /// Creates one listening instance of the named pipe.
-fn create_instance(path: &str, first_instance: bool) -> io::Result<NamedPipeServer> {
-    ServerOptions::new()
+///
+/// With `security = None` the process default DACL is used; with
+/// `security = Some(...)` the pipe is created through
+/// `ServerOptions::create_with_security_attributes_raw` with a
+/// `SECURITY_ATTRIBUTES` pointing at a freshly parsed self-relative security
+/// descriptor (`bInheritHandle = false`). The descriptor is freed right after
+/// `CreateNamedPipeW` returns; the kernel copies it into the pipe object.
+fn create_instance(
+    path: &str,
+    first_instance: bool,
+    security: Option<&PipeSecurity>,
+) -> io::Result<NamedPipeServer> {
+    let mut options = ServerOptions::new();
+    options
         .pipe_mode(PipeMode::Byte)
         .reject_remote_clients(true)
-        .first_pipe_instance(first_instance)
-        .create(path)
+        .first_pipe_instance(first_instance);
+    match security {
+        None => options.create(path),
+        Some(security) => {
+            let descriptor = security
+                .to_security_descriptor()
+                .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;
+            let mut attrs = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: descriptor.as_ptr(),
+                bInheritHandle: windows::core::BOOL(0),
+            };
+            // SAFETY: `attrs` is a valid SECURITY_ATTRIBUTES whose
+            // security descriptor stays alive until the call returns.
+            unsafe {
+                options.create_with_security_attributes_raw(
+                    path,
+                    (&mut attrs as *mut SECURITY_ATTRIBUTES).cast(),
+                )
+            }
+        }
+    }
 }
 
 /// Server end of the helper named pipe.
@@ -101,11 +150,15 @@ pub struct PipeServer {
     path: String,
     pending: NamedPipeServer,
     max_frame_len: u32,
+    security: Option<PipeSecurity>,
 }
 
 impl PipeServer {
     /// Binds the first instance of `pipe_name` with the default frame limit
-    /// [`helper_proto::MAX_FRAME_LEN`].
+    /// [`helper_proto::MAX_FRAME_LEN`] and the default process DACL.
+    ///
+    /// Intended for transport tests and non-elevated tooling; the helper
+    /// itself uses [`PipeServer::bind_for_sid`].
     ///
     /// Must be called from within a Tokio runtime with I/O enabled.
     pub fn bind(pipe_name: &str) -> io::Result<Self> {
@@ -115,16 +168,56 @@ impl PipeServer {
     /// Like [`PipeServer::bind`], with a custom maximum frame body length.
     pub fn bind_with_limit(pipe_name: &str, max_frame_len: u32) -> io::Result<Self> {
         let path = resolve_pipe_path(pipe_name)?;
-        // TODO(T4.1): replace with `create_with_security_attributes_raw` and an
-        // explicit DACL (interactive user / logon SID + Administrators +
-        // SYSTEM) and verify `ImpersonateNamedPipeClient` + token SID of the
-        // peer. The T0.4 spike deliberately keeps the default DACL so it runs
-        // without elevation and without hand-written security descriptors.
-        let pending = create_instance(&path, true)?;
+        let pending = create_instance(&path, true, None)?;
         Ok(Self {
             path,
             pending,
             max_frame_len,
+            security: None,
+        })
+    }
+
+    /// Binds the first instance of `pipe_name` with a DACL restricted to
+    /// `client_sid` (generic read/write), `SYSTEM` and `Administrators`.
+    ///
+    /// The SID is validated and canonicalized first; an invalid SID string
+    /// fails with [`io::ErrorKind::InvalidInput`].
+    pub fn bind_for_sid(pipe_name: &str, client_sid: &str) -> io::Result<Self> {
+        Self::bind_for_sid_with_limit(pipe_name, client_sid, MAX_FRAME_LEN)
+    }
+
+    /// Like [`PipeServer::bind_for_sid`], with a custom maximum frame body
+    /// length.
+    pub fn bind_for_sid_with_limit(
+        pipe_name: &str,
+        client_sid: &str,
+        max_frame_len: u32,
+    ) -> io::Result<Self> {
+        let security = PipeSecurity::for_client_sid(client_sid)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;
+        Self::bind_with_security_and_limit(pipe_name, &security, max_frame_len)
+    }
+
+    /// Binds the first instance of `pipe_name` with a prebuilt
+    /// [`PipeSecurity`] descriptor and the default frame limit.
+    pub fn bind_with_security(pipe_name: &str, security: &PipeSecurity) -> io::Result<Self> {
+        Self::bind_with_security_and_limit(pipe_name, security, MAX_FRAME_LEN)
+    }
+
+    /// Like [`PipeServer::bind_with_security`], with a custom maximum frame
+    /// body length.
+    pub fn bind_with_security_and_limit(
+        pipe_name: &str,
+        security: &PipeSecurity,
+        max_frame_len: u32,
+    ) -> io::Result<Self> {
+        let path = resolve_pipe_path(pipe_name)?;
+        let pending = create_instance(&path, true, Some(security))?;
+        Ok(Self {
+            path,
+            pending,
+            max_frame_len,
+            security: Some(security.clone()),
         })
     }
 
@@ -133,10 +226,16 @@ impl PipeServer {
         &self.path
     }
 
+    /// Security descriptor used for every pipe instance, if any.
+    pub fn security(&self) -> Option<&PipeSecurity> {
+        self.security.as_ref()
+    }
+
     /// Waits for the next client to connect and returns the connected end.
     ///
-    /// The next listening instance is created before the connected instance
-    /// is returned, so the server can be accepted again immediately.
+    /// The next listening instance (created with the same security
+    /// descriptor) is created before the connected instance is returned, so
+    /// the server can call `accept()` again immediately.
     ///
     /// This method is cancel-safe with respect to Tokio's `NamedPipeServer`:
     /// if the returned future is dropped before a client connects, the
@@ -145,7 +244,7 @@ impl PipeServer {
     pub async fn accept(&mut self) -> io::Result<PipeConnection> {
         self.pending.connect().await?;
         // Keep a listening instance alive while the connected one is served.
-        let next = create_instance(&self.path, false)?;
+        let next = create_instance(&self.path, false, self.security.as_ref())?;
         let connected = std::mem::replace(&mut self.pending, next);
         Ok(PipeConnection {
             pipe: connected,
@@ -218,10 +317,152 @@ impl PipeClient {
     {
         read_frame_with_limit(&mut self.inner, self.max_frame_len).await
     }
+
+    /// Maximum frame body length accepted on this connection.
+    pub fn max_frame_len(&self) -> u32 {
+        self.max_frame_len
+    }
+
+    /// Splits the client into independent read and write halves so incoming
+    /// `Progress`/`LogChunk`/`Finished` frames can be received while `Ping`
+    /// and `Cancel` frames are sent.
+    pub fn into_split(self) -> (PipeClientReadHalf, PipeClientWriteHalf) {
+        let (reader, writer) = tokio::io::split(self.inner);
+        (
+            PipeClientReadHalf {
+                inner: reader,
+                max_frame_len: self.max_frame_len,
+            },
+            PipeClientWriteHalf {
+                inner: writer,
+                max_frame_len: self.max_frame_len,
+            },
+        )
+    }
 }
 
 fn is_retryable_connect_error(err: &io::Error) -> bool {
     err.kind() == io::ErrorKind::NotFound || err.raw_os_error() == Some(ERROR_PIPE_BUSY)
+}
+
+/// Read half of a connected helper named pipe (server side), returned by
+/// [`PipeConnection::into_split`].
+pub struct PipeReadHalf {
+    inner: ReadHalf<NamedPipeServer>,
+    max_frame_len: u32,
+}
+
+impl PipeReadHalf {
+    /// Receives one helper-proto frame.
+    pub async fn recv_frame<T>(&mut self) -> Result<T, FrameError>
+    where
+        T: DeserializeOwned,
+    {
+        read_frame_with_limit(&mut self.inner, self.max_frame_len).await
+    }
+
+    /// Receives one helper-proto frame, bounded by `recv_timeout`.
+    ///
+    /// Returns [`FrameError::Io`] with [`io::ErrorKind::TimedOut`] when no
+    /// complete frame arrives in time. A timed-out read leaves the stream
+    /// mid-frame, so the caller must close the connection afterwards.
+    pub async fn recv_frame_timeout<T>(&mut self, recv_timeout: Duration) -> Result<T, FrameError>
+    where
+        T: DeserializeOwned,
+    {
+        match timeout(recv_timeout, self.recv_frame::<T>()).await {
+            Ok(result) => result,
+            Err(_) => Err(FrameError::Io(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "timed out waiting for a frame",
+            ))),
+        }
+    }
+
+    /// Maximum frame body length accepted on this connection.
+    pub fn max_frame_len(&self) -> u32 {
+        self.max_frame_len
+    }
+}
+
+/// Write half of a connected helper named pipe (server side), returned by
+/// [`PipeConnection::into_split`].
+pub struct PipeWriteHalf {
+    inner: WriteHalf<NamedPipeServer>,
+    max_frame_len: u32,
+}
+
+impl PipeWriteHalf {
+    /// Sends one helper-proto frame.
+    pub async fn send_frame<T>(&mut self, msg: &T) -> Result<(), FrameError>
+    where
+        T: Serialize + ?Sized,
+    {
+        write_frame_with_limit(&mut self.inner, msg, self.max_frame_len).await
+    }
+
+    /// Maximum frame body length accepted on this connection.
+    pub fn max_frame_len(&self) -> u32 {
+        self.max_frame_len
+    }
+}
+
+/// Read half of a connected helper named pipe (client side), returned by
+/// [`PipeClient::into_split`].
+pub struct PipeClientReadHalf {
+    inner: ReadHalf<NamedPipeClient>,
+    max_frame_len: u32,
+}
+
+impl PipeClientReadHalf {
+    /// Receives one helper-proto frame.
+    pub async fn recv_frame<T>(&mut self) -> Result<T, FrameError>
+    where
+        T: DeserializeOwned,
+    {
+        read_frame_with_limit(&mut self.inner, self.max_frame_len).await
+    }
+
+    /// Receives one helper-proto frame, bounded by `recv_timeout`.
+    pub async fn recv_frame_timeout<T>(&mut self, recv_timeout: Duration) -> Result<T, FrameError>
+    where
+        T: DeserializeOwned,
+    {
+        match timeout(recv_timeout, self.recv_frame::<T>()).await {
+            Ok(result) => result,
+            Err(_) => Err(FrameError::Io(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "timed out waiting for a frame",
+            ))),
+        }
+    }
+
+    /// Maximum frame body length accepted on this connection.
+    pub fn max_frame_len(&self) -> u32 {
+        self.max_frame_len
+    }
+}
+
+/// Write half of a connected helper named pipe (client side), returned by
+/// [`PipeClient::into_split`].
+pub struct PipeClientWriteHalf {
+    inner: WriteHalf<NamedPipeClient>,
+    max_frame_len: u32,
+}
+
+impl PipeClientWriteHalf {
+    /// Sends one helper-proto frame.
+    pub async fn send_frame<T>(&mut self, msg: &T) -> Result<(), FrameError>
+    where
+        T: Serialize + ?Sized,
+    {
+        write_frame_with_limit(&mut self.inner, msg, self.max_frame_len).await
+    }
+
+    /// Maximum frame body length accepted on this connection.
+    pub fn max_frame_len(&self) -> u32 {
+        self.max_frame_len
+    }
 }
 
 /// A connected pipe endpoint on the server side, returned by
@@ -274,6 +515,40 @@ impl PipeConnection {
     /// Maximum frame body length accepted on this connection.
     pub fn max_frame_len(&self) -> u32 {
         self.max_frame_len
+    }
+
+    /// Returns the user SID of the connected client.
+    ///
+    /// Impersonates the client on the current thread
+    /// (`ImpersonateNamedPipeClient`), reads `TokenUser` from the thread token
+    /// and always reverts via `RevertToSelf`. The client must have written to
+    /// the pipe and the server must have read from it first (for example by
+    /// receiving the `Hello` frame); otherwise the call fails with a Win32
+    /// error (`ERROR_CANNOT_IMPERSONATE`, 1368).
+    pub fn client_sid(&self) -> Result<String, SecurityError> {
+        impersonate_client_sid(HANDLE(self.pipe.as_raw_handle()))
+    }
+
+    /// Returns the process id of the connected client.
+    pub fn client_process_id(&self) -> Result<u32, SecurityError> {
+        client_process_id(HANDLE(self.pipe.as_raw_handle()))
+    }
+
+    /// Splits the connection into independent read and write halves so one
+    /// task can keep receiving client frames while another writes progress,
+    /// log chunks and terminal messages.
+    pub fn into_split(self) -> (PipeReadHalf, PipeWriteHalf) {
+        let (reader, writer) = tokio::io::split(self.pipe);
+        (
+            PipeReadHalf {
+                inner: reader,
+                max_frame_len: self.max_frame_len,
+            },
+            PipeWriteHalf {
+                inner: writer,
+                max_frame_len: self.max_frame_len,
+            },
+        )
     }
 }
 

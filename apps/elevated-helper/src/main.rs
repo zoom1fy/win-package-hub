@@ -1,11 +1,14 @@
 //! `wingui-helper.exe`: thin entry point around the library server loop.
 //!
-//! Exit codes: 0 — clean shutdown or idle timeout; 1 — fatal server error;
-//! 2 — invalid command line.
+//! Exit codes: 0 — clean shutdown, idle timeout, external shutdown or client
+//! lost during a job; 1 — fatal server error; 2 — invalid command line.
 
 use std::process::ExitCode;
+use std::sync::Arc;
 
+use wingui_core::PackageProvider;
 use wingui_helper::{parse_args, run_server, ConfigError, USAGE};
+use wingui_winget::WingetProvider;
 
 fn main() -> ExitCode {
     let config = match parse_args(std::env::args().skip(1)) {
@@ -33,7 +36,11 @@ fn main() -> ExitCode {
     };
 
     runtime.block_on(async move {
-        match run_server(config, shutdown_signal()).await {
+        // `WingetProvider::new()` is lazy: it does not touch COM or the file
+        // system. Provider initialization errors surface as job errors in
+        // `Finished`/`Error` frames, never at startup.
+        let provider: Arc<dyn PackageProvider> = Arc::new(WingetProvider::new());
+        match run_server(config, provider, shutdown_signal()).await {
             Ok(exit) => {
                 eprintln!("[wingui-helper] stopped ({exit:?})");
                 ExitCode::SUCCESS
@@ -46,9 +53,11 @@ fn main() -> ExitCode {
     })
 }
 
-/// Ctrl+C in the attached console stops the helper in the spike. If the
-/// handler cannot be installed, wait forever: idle timeout and
-/// `ClientMsg::Shutdown` still terminate the server.
+/// Ctrl+C in an attached console stops the helper. When the helper is
+/// launched through `ShellExecuteExW runas` with a hidden window there is no
+/// console; `ClientMsg::Shutdown`, the idle timeout and the external
+/// shutdown future still terminate the server. If the handler cannot be
+/// installed, wait forever: the other stop conditions remain active.
 async fn shutdown_signal() {
     if let Err(err) = tokio::signal::ctrl_c().await {
         eprintln!("[wingui-helper] failed to listen for Ctrl+C: {err}");

@@ -178,7 +178,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 - **Проверка:** unit-тесты; gated-тесты с реальным winget; `cargo run -p winget-poc`.
 - **Выход:** провайдер готов для runtime.
 
-### T2.2. Runtime: реальный провайдер, кэши, онбординг — `[ ]`
+### T2.2. Runtime: реальный провайдер, кэши, онбординг — `[~]`
 - **Зависимости:** T1.2, T2.1.
 - **Задача:** `ProviderRegistry`: winget включается по умолчанию, FakeProvider — по
   флагу. Асинхронный health check после старта, `ProviderStatusChanged`, `QueryService`
@@ -260,7 +260,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 
 ## Фаза 4. Повышение прав (helper)
 
-### T4.1. `platform-win` + `elevated-helper` — `[~]`
+### T4.1. `platform-win` + `elevated-helper` — `[x]`
 - **Зависимости:** T0.4.
 - **Задача:** named pipe server/client (токеновая модель, DACL, impersonation/SID,
   проверка PID/подписи по возможности), `ShellExecuteExW runas` запуск, Job Object
@@ -383,4 +383,5 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 | 2026-12-31 | T3.1 | WingetProvider mutations + CLI pin/export: 83 unit + live export passed (97 пакетов, версии включены, temp удалён); capabilities install/uninstall/upgrade/pinning/rich_progress=true; clippy/fmt ok | 13073ff |
 | 2026-12-31 | T3.2 | runtime settings-aware UpgradeAll, DataChanged(History), JobError tests; 109 tests passed + live AppService+WingetProvider (Ready 1.30.320, search 5, details 81 версий, installed 272/83 ARP, upgrades 33); clippy/fmt ok | fcef57a |
 | 2026-12-31 | T1.4 | frontend shell: typecheck/lint/build ok; 12 файлов / 66 тестов; dist собран; desktop cargo tests 28 ok | eecc0e2 |
-| 2026-12-31 | T1.5 | smoke: окно открывается, UI рендерится (скриншоты dev и embedded), provider Ready, бейдж обновлений 2, `ui_ready` вызывается, закрытие graceful (exit 0); исправлен devUrl/Vite host на 127.0.0.1 (Vite слушал ::1 → ERR_CONNECTION_REFUSED) | см. `fix(dev)` |
+| 2026-12-31 | T1.5 | smoke: окно открывается, UI рендерится (скриншоты dev и embedded), provider Ready, бейдж обновлений 2, `ui_ready` вызывается, закрытие graceful (exit 0); исправлен devUrl/Vite host на 127.0.0.1 (Vite слушал ::1 → ERR_CONNECTION_REFUSED) | 05d68c1 |
+| 2026-12-31 | T4.1 | helper: 95 тестов (proto 29, platform-win 23, helper 43) passed; DACL/SID/impersonation/name-check; реальные мутации через WingetProvider в сервере (FakeProvider в тестах); WinMD и манифест на месте; clippy/fmt ok; UAC-смоук manual (T4.4) | см. `feat(helper-real)` |

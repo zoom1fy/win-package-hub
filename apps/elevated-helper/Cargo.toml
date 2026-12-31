@@ -20,12 +20,18 @@ test = false
 
 [dependencies]
 helper-proto = { package = "wingui-helper-proto", path = "../../crates/helper-proto" }
+wingui-core = { path = "../../crates/core" }
 wingui-platform-win = { path = "../../crates/platform-win" }
+wingui-winget = { path = "../../crates/winget" }
+chrono.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
 
 [build-dependencies]
 embed-resource = "3"
 
 [dev-dependencies]
-uuid.workspace = true
+wingui-testkit = { path = "../../crates/testkit" }
