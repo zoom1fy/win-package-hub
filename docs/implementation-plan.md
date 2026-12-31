@@ -1,0 +1,375 @@
+# План реализации `wingui`
+
+Основа: `docs/architecture.md`. Репозиторий: `C:\Users\Ivan\Desktop\wingui`.
+Дата старта: 2026-12-31.
+
+## Как читать и выполнять
+
+Легенда статусов: `[ ]` — не начато, `[~]` — в работе, `[x]` — сделано и проверено
+оркестратором, `[!]` — заблокировано/manual-проверка.
+
+Правила процесса:
+
+1. Один пункт плана = один субагент (`general`) = отдельная проверка оркестратором.
+2. Перед стартом пункта оркестратор фиксирует статус `[~]`; после возврата субагента
+   смотрит `git status`/`git diff`, запускает проверки из блока «Проверка» и только потом
+   ставит `[x]` и делает коммит.
+3. Зависимые пункты идут последовательно. Параллельно можно запускать только пункты,
+   которые не редактируют общие файлы.
+4. Субагент не меняет статусы в этом файле и не коммитит; отчёт — по формату из `AGENTS.md`.
+5. Пункты с UAC-диалогом помечаются как manual: код и тесты без elevation делаются
+   автоматически, реальный UAC-смоук выполняется пользователем/вручную.
+6. Definition of Done для кодового пункта: `cargo fmt --all -- --check`,
+   `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`
+   (плюс фронтенд-проверки для UI-пунктов), нет заглушек/TODO в реализованном объёме,
+   документация обновлена.
+
+Команды проверки (из корня репозитория):
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+# фронтенд (apps/desktop):
+npm run typecheck; npm run lint; npm run test -- --run; npm run build
+```
+
+---
+
+## Фаза 0. Подготовка и PoC (снятие технологических рисков)
+
+### T0.1. Bootstrap репозитория и документации — `[x]` (оркестратор, предусловие)
+- **Сделано:** git-репозиторий, `AGENTS.md`, `.gitignore`, `rustfmt.toml`,
+  `rust-toolchain.toml`, корневой `Cargo.toml` (workspace + placeholder-крейты),
+  `docs/architecture.md`, этот план.
+- **Проверка:** `cargo check --workspace` — зелёный до реализации.
+
+### T0.2. Winget COM: привязки и read-only PoC — `[~]`
+- **Зависимости:** T0.1.
+- **Задача:** скачать/зафиксировать `Microsoft.Management.Deployment.winmd` из NuGet
+  `Microsoft.WindowsPackageManager.ComInterop 1.29.380` (или проверенный эквивалент),
+  сгенерировать `windows-bindgen` привязки в `crates/winget/src/com/bindings.rs`
+  (не редактировать руками, зафиксировать источник в шапке), реализовать минимальный
+  COM-доступ и CLI `apps/winget-poc` с подкомандами: `version`, `sources`, `search <q>`,
+  `installed` (с `--limit`), `upgrades` (если получится подтвердить способ).
+  Зафиксировать в `docs/poc-winget.md`: версия winget, использованные CLSID/IID, какие
+  методы работают, `WasLimitExceeded`, время ответов, найденные статусы/ошибки.
+- **Файлы:** `crates/winget/**`, `apps/winget-poc/**`, `docs/poc-winget.md`,
+  при необходимости временный скрипт генерации в `scripts/`.
+- **Проверка:** `cargo run -p winget-poc -- version`, `sources`, `search git`,
+  `installed --limit 10`; `cargo test -p wingui-winget`; clippy/fmt.
+- **Выход:** рабочий read-only доступ к winget через COM без CLI-парсинга.
+
+### T0.3. Winget COM: мутации, прогресс, отмена, конкурентность — `[ ]`
+- **Зависимости:** T0.2.
+- **Задача:** в PoC/провайдере реализовать `InstallPackageAsync`/`UninstallPackageAsync`/
+  `UpgradePackageAsync` с прогрессом (`InstallProgress`), `Cancel()`, маппингом
+  `InstallResultStatus`, `RebootRequired`, `CorrelationData`, `LogOutputPath`.
+  Проверить на безопасном маленьком пакете (установить user-scope, затем удалить,
+  состояние машины восстановить). Проверить, можно ли выполнять `FindPackagesAsync`
+  во время `InstallPackageAsync`; зафиксировать вывод. Проверить остановку установки по
+  отмене на фазе загрузки.
+- **Файлы:** `crates/winget/**`, `apps/winget-poc/**`, `docs/poc-winget.md`.
+- **Проверка:** `cargo run -p winget-poc -- install <pkg>`, `uninstall <pkg>`,
+  тесты error map; отчёт с фактическими кодами/выводом и подтверждением, что тестовый
+  пакет удалён.
+- **Выход:** подтверждённая стратегия мутаций и конкурентности для провайдера.
+
+### T0.4. Spike протокола helper'а (без UAC) — `[ ]`
+- **Зависимости:** T0.1.
+- **Задача:** спроектировать `helper-proto` (ClientMsg/ServerMsg, фрейминг u32+JSON,
+  лимит 1 МиБ, handshake с protocol/app_version/nonce), реализовать базовый named pipe
+  server/client в `platform-win` и интеграционный тест «клиент ↔ сервер» в одном
+  процессе/без elevation (для запуска elevated-версии нужен UAC — manual). Проверить
+  `ShellExecuteExW runas` обёртку компиляцией и unit-тестом аргументов; реальный запуск
+  `wingui-helper.exe` пометить manual.
+- **Файлы:** `crates/helper-proto/**`, `crates/platform-win/**`, `apps/elevated-helper/**`
+  (минимальный сервер), `docs/poc-helper.md`.
+- **Проверка:** `cargo test -p wingui-helper-proto -p wingui-platform-win`,
+  `cargo build -p wingui-helper`; manual-шаг описан в отчёте.
+
+---
+
+## Фаза 1. Каркас приложения (FakeProvider)
+
+### T1.1. Крейт `core` — `[ ]`
+- **Зависимости:** T0.1.
+- **Задача:** реализовать доменные типы из `architecture.md` §4: `ProviderId`,
+  `PackageRef`, `Version`, `InstallScope`, `InstallMode`, `InstallRequest`,
+  `UninstallRequest`, `UpgradeRequest`, `PinPolicy`, `PackageSummary`, `PackageDetails`,
+  `InstalledPackage`, `UpgradeCandidate`, `SearchQuery`, `SearchResult`,
+  `Capabilities`, `ProviderStatus`/`ProviderInfo`, `OpCtx`, `ProgressEvent`, `Phase`,
+  `LogSink` (trait/абстракция), `OpOutcome`, `ProviderError`, `PackageProvider`.
+  Валидация `PackageRef`/запросов (непустой id, допустимые символы, лимиты).
+  Юнит-тесты сериализации, валидации, дефолтных `Unsupported`-методов трейта.
+- **Файлы:** `crates/core/**`.
+- **Проверка:** `cargo test -p wingui-core`, clippy/fmt.
+- **Выход:** стабильный контракт, от которого зависят runtime и winget.
+
+### T1.2. Runtime: очередь, события, настройки, история + `testkit` — `[ ]`
+- **Зависимости:** T1.1.
+- **Задача:** реализовать `runtime`: `ProviderRegistry`, `EventBus` (`EventEnvelope`,
+  `AppEvent`, `seq`), `JobQueue` (FIFO, одна мутация, состояния job'а, `revision`,
+  дедупликация, конфликты, отмена, `Interrupted`, `UpgradeAll` батчем, ретрай),
+  `QueryService` (кэш installed/upgrades, single-flight, `DataChanged`), `SettingsStore`
+  (JSON, атомарная запись, валидация), `HistoryStore` (SQLite `rusqlite` bundled, WAL,
+  миграции `user_version`, jobs, рестарт-маркировка), `LogStore` (файлы job-логов),
+  `AppService` с фасадом для UI, `AppSnapshot`.
+  `testkit`: `FakeProvider` со сценариями (задержки, прогресс, ошибки, зависание,
+  отмена, вызов-лог). Тесты: порядок/дедуп/конфликт/отмена/батч/рестарт/refresh/
+  события-resync/настройки (атомарность, битый JSON)/SQLite-миграции.
+- **Файлы:** `crates/runtime/**`, `crates/testkit/**`.
+- **Проверка:** `cargo test -p wingui-runtime -p wingui-testkit`, clippy/fmt.
+- **Выход:** ядро работает с FakeProvider без Tauri и winget.
+
+### T1.3. Tauri backend shell + IPC — `[ ]`
+- **Зависимости:** T1.2.
+- **Задача:** превратить `apps/desktop/src-tauri` в Tauri 2 приложение (библиотека
+  `wingui_lib` + `main.rs`), подключить `runtime` через `DesktopState`, DTO и `ApiError`
+  в `ipc.rs`, команды: `app_snapshot`, `ui_ready`, `get_settings`, `update_settings`,
+  каталог/задачи (минимум для FakeProvider: `search_packages`, `get_package_details`,
+  `list_installed`, `list_upgrades`, `submit_job`, `cancel_job`, `cancel_batch`,
+  `retry_job`, `list_jobs`, `list_history`, `get_job_log`), event pump
+  `broadcast → app.emit("app://event")` с `ResyncRequired` при лаге. Feature/env
+  `WINGUI_FAKE_PROVIDER=1` (или cargo feature) включает FakeProvider с демо-данными и
+  искусственными задержками. Настроить capabilities/CSP, скрытое окно до `ui_ready`.
+  Rust-тесты DTO/ошибок/команд (без запуска окна).
+- **Файлы:** `apps/desktop/src-tauri/**` (кроме фронтенда), при необходимости
+  `crates/testkit/**`.
+- **Проверка:** `cargo check -p wingui-desktop`, `cargo test -p wingui-desktop`,
+  clippy/fmt; `tauri build`/`cargo tauri dev` smoke — насколько возможно без GUI-сессии.
+- **Выход:** backend отвечает на команды и шлёт события.
+
+### T1.4. Frontend shell (React/TS) — `[ ]`
+- **Зависимости:** T1.3 (контракт команд/событий).
+- **Задача:** `apps/desktop` frontend: Vite + React + TS, роутинг (Discover, Installed,
+  Updates, Activity, Sources, Settings), сгенерированные/типизированные DTO, `lib/ipc.ts`,
+  подписка на `app://event` с seq-фильтром и обработкой `ResyncRequired`, Zustand
+  `jobs` store (по `revision`) и `ui` store, TanStack Query + маппинг `DataChanged` →
+  инвалидация, базовые layout/sidebar/topbar, страницы-каркасы с реальными запросами
+  к FakeProvider (списки, поиск, карточка job'а, прогресс, кнопки submit/cancel),
+  локализация ru (базовая), error boundary, `ui_ready`. Стили Tailwind (можно
+  минимальные собственные компоненты без тяжёлой библиотеки).
+- **Файлы:** `apps/desktop/src/**`, `apps/desktop/package.json`, конфиги Vite/TS,
+  `apps/desktop/index.html`.
+- **Проверка:** `npm install`, `npm run typecheck`, `npm run lint`, `npm run test -- --run`,
+  `npm run build`.
+- **Выход:** UI работает с FakeProvider: поиск, списки, постановка/отмена/история задач.
+
+### T1.5. Интеграционный smoke каркаса — `[ ]` (оркестратор)
+- **Зависимости:** T1.3, T1.4.
+- **Задача:** собрать Tauri-приложение с FakeProvider, запустить (если доступна
+  GUI-сессия) и проверить окно/команды; прогнать все проверки workspace; исправить
+  найденные интеграционные дефекты; обновить документацию.
+
+---
+
+## Фаза 2. Winget: чтение и онбординг
+
+### T2.1. `winget` provider (read side) — `[ ]`
+- **Зависимости:** T1.1, T0.2.
+- **Задача:** на базе PoC реализовать `WingetProvider`: COM-актор (MTA-поток, очередь
+  команд, таймауты), `status()` (версия, источники, health, минимальная версия),
+  `search`, `details`, `installed`, `upgrades`, `sources` (list, connect/agreements,
+  refresh), маппинг ошибок, нормализацию прогресса, `Capabilities`. Провайдер реализует
+  `PackageProvider`; мутации пока возвращают `Unsupported`/заглушку до T3.1.
+  Контрактные read-only тесты под env `WINGUI_TEST_WINGET=1` (игнорируются по умолчанию).
+- **Файлы:** `crates/winget/**`.
+- **Проверка:** unit-тесты; gated-тесты с реальным winget; `cargo run -p winget-poc`.
+- **Выход:** провайдер готов для runtime.
+
+### T2.2. Runtime: реальный провайдер, кэши, онбординг — `[ ]`
+- **Зависимости:** T1.2, T2.1.
+- **Задача:** `ProviderRegistry`: winget включается по умолчанию, FakeProvider — по
+  флагу. Асинхронный health check после старта, `ProviderStatusChanged`, `QueryService`
+  с реальным провайдером, `DataChanged` после refresh, `refresh_provider_status`,
+  `refresh_sources` (как job или команда — согласовать с планом), источники
+  (list/add/remove/update), согласия источников. Интеграционные тесты с FakeProvider;
+  ошибки недоступного winget → статус/онбординг DTO.
+- **Файлы:** `crates/runtime/**`, `apps/desktop/src-tauri/**` (команды статуса/источников).
+- **Проверка:** `cargo test -p wingui-runtime -p wingui-desktop`.
+- **Выход:** runtime отдаёт реальные данные winget и статус провайдера.
+
+### T2.3. Frontend: Discover / Installed / Updates на реальных данных — `[ ]`
+- **Зависимости:** T1.4, T2.2.
+- **Задача:** подключить реальные команды; экран Discover (debounce 250–300 мс, отмена
+  предыдущего поиска, `truncated` → «уточните запрос», фильтр источника, master-detail,
+  детали, бейджи «Установлено»/«Есть обновление» из кэша installed/upgrades); Installed
+  (фильтры, поиск, обновить); Updates (список, выбор, кнопка «Обновить всё» пока
+  неактивна/готовит запрос); экран онбординга/диагностики статуса winget; состояния
+  загрузки/пусто/ошибка; иконки-заглушки (монограмма).
+- **Файлы:** `apps/desktop/src/**`.
+- **Проверка:** typecheck/lint/test/build; ручной/автоматический smoke с FakeProvider и,
+  если возможно, с реальным winget.
+- **Выход:** оболочка пригодна для просмотра реального каталога.
+
+### T2.4. UI-тесты и доступность чтения — `[ ]`
+- **Зависимости:** T2.3.
+- **Задача:** компонентные тесты (Vitest + Testing Library + mockIPC) для поиска,
+  бейджей, онбординга, error mapping; клавиатурная навигация, aria-атрибуты ключевых
+  элементов, пустые/ошибочные состояния; скелетоны; виртуализация списков.
+- **Файлы:** `apps/desktop/src/**`.
+- **Проверка:** `npm run test -- --run`, typecheck/lint/build.
+
+---
+
+## Фаза 3. Мутации, очередь, история
+
+### T3.1. `winget` provider: мутации, прогресс, отмена, CLI pin/export — `[ ]`
+- **Зависимости:** T0.3, T2.1.
+- **Задача:** реализовать `install`/`uninstall`/`upgrade` через COM-актор по контракту
+  `PackageProvider` (InstallOptions, CorrelationData, LogOutputPath, progress, cancel,
+  outcome/RebootRequired, error mapping). Реализовать CLI-runner: pin (add/remove/list/
+  reset, изолированный best-effort парсер), export (`winget export` → JSON в temp),
+  fallback-флаги. `LogSink`: локальный файл + потоковые колбэки. Gated-тесты мутаций в
+  VM/по разрешению.
+- **Файлы:** `crates/winget/**`.
+- **Проверка:** unit-тесты; `cargo run -p winget-poc -- install/uninstall` (с разрешения);
+  clippy/fmt.
+- **Выход:** полный `PackageProvider` для winget.
+
+### T3.2. Runtime: исполнение мутаций, refresh, батчи, retry — `[ ]`
+- **Зависимости:** T1.2, T3.1.
+- **Задача:** подключить реальный провайдер к `JobQueue`: выбор local-исполнения,
+  прогресс → snapshot (≤10 Гц), лог-файлы, `DataChanged` после мутаций с debounce,
+  refresh installed/upgrades, `UpgradeAll` батч, `refresh_sources` job, `retry_job`,
+  `cancel_batch`, `RequiresElevation` → действие admin-retry, `Interrupted` при рестарте.
+  Тесты на FakeProvider + интеграция с реальным (gated/read).
+- **Файлы:** `crates/runtime/**`.
+- **Проверка:** `cargo test -p wingui-runtime`.
+- **Выход:** вся логика задач в runtime.
+
+### T3.3. Frontend: установка, Activity, история, лог-вьюер — `[ ]`
+- **Зависимости:** T1.4, T3.2.
+- **Задача:** диалог/поповер установки (версия, scope, silent/interactive, папка,
+  согласия), кнопка установки по состоянию job'ов, экран Activity (очередь, карточки
+  батчей, отмена, ретрай, действия по кодам ошибок), история с пагинацией, лог-вьюер
+  (tail-polling ~250 мс), тосты завершения, обновление списков после `DataChanged`,
+  блокировка дублей.
+- **Файлы:** `apps/desktop/src/**`.
+- **Проверка:** typecheck/lint/test/build; smoke с FakeProvider.
+- **Выход:** пользователь может ставить/удалять/обновлять пакеты из UI.
+
+### T3.4. Smoke мутаций на реальной машине — `[ ]` (требует явного разрешения/ручного контроля)
+- **Зависимости:** T3.1–T3.3.
+- **Задача:** прогнать user-scope install → cancel (на загрузке) → install → uninstall
+  для безопасного тестового пакета, проверить события/историю/refresh; убедиться, что
+  пакет удалён; зафиксировать в `docs/poc-winget.md`.
+
+---
+
+## Фаза 4. Повышение прав (helper)
+
+### T4.1. `platform-win` + `elevated-helper` — `[ ]`
+- **Зависимости:** T0.4.
+- **Задача:** named pipe server/client (токеновая модель, DACL, impersonation/SID,
+  проверка PID/подписи по возможности), `ShellExecuteExW runas` запуск, Job Object
+  обёртка, `wingui-helper.exe`: манифест `requireAdministrator`, pipe server с handshake
+  (protocol/app_version/nonce), обработка `Install/Uninstall/Upgrade/Cancel/Ping/Shutdown`
+  через `WingetProvider`, idle-таймаут, heartbeat, логи в ProgramData, ограничение размера
+  кадра. Unit/integration тесты без elevation (in-process pipe/транспорт).
+- **Файлы:** `crates/platform-win/**`, `crates/helper-proto/**`,
+  `apps/elevated-helper/**`.
+- **Проверка:** `cargo test -p wingui-platform-win -p wingui-helper-proto`,
+  `cargo build -p wingui-helper`, clippy/fmt.
+- **Выход:** helper собирается и готов к UAC-запуску.
+
+### T4.2. Runtime: ElevationBroker и маршрутизация machine-операций — `[ ]`
+- **Зависимости:** T3.2, T4.1.
+- **Задача:** `ElevationBroker` (запуск helper, подключение, handshake, heartbeat,
+  idle shutdown, повтор при падении), выбор lane по scope (таблица `architecture.md` §7),
+  проксирование прогресса/логов/отмены, `WaitingForElevation`, `HelperStateChanged`,
+  `helper_restart/helper_stop`, `Interrupted { HelperLost }`, версия-несовпадение.
+  Тесты с фейковым транспортом (без UAC): success, cancel, helper lost, uac declined,
+  version mismatch, dedupe.
+- **Файлы:** `crates/runtime/**`, `apps/desktop/src-tauri/**` (команды helper).
+- **Проверка:** `cargo test -p wingui-runtime -p wingui-desktop`.
+- **Выход:** machine-операции уходят в helper, UI получает состояния.
+
+### T4.3. Frontend: helper-состояния и админ-ретрай — `[ ]`
+- **Зависимости:** T4.2.
+- **Задача:** индикатор helper'а, статусы `WaitingForElevation` (UAC), действия
+  «Повторить от имени администратора», баннеры `helper.uac_declined`, `helper.lost`,
+  `Interrupted` после рестарта, «проверьте установленные пакеты», кнопки
+  helper_restart/helper_stop в настройках/диагностике.
+- **Файлы:** `apps/desktop/src/**`.
+- **Проверка:** typecheck/lint/test/build с mockIPC.
+
+### T4.4. Ручной UAC-смоук — `[!]` (manual, требует участия пользователя)
+- **Зависимости:** T4.1–T4.3.
+- **Задача:** установить/запустить сборку, нажать machine-install, подтвердить/отклонить
+  UAC, проверить handshake, прогресс, отмену, закрытие helper'а; проверить standard-user
+  сценарий. Результаты — в `docs/poc-helper.md`.
+
+---
+
+## Фаза 5. Полнота функциональности
+
+### T5.1. Источники и соглашения: API + UI — `[ ]`
+- **Зависимости:** T2.2, T3.3.
+- **Задача:** команды источников (list/add/remove/update/refresh) на реальном COM,
+  согласия источников (SourceAgreements, Accept/SaveAccepted), UI Sources (список,
+  соглашения, добавление/удаление/обновление, предупреждения per-user/helper), ошибки
+  политики/сети. Тесты с FakeProvider; реальные — gated.
+
+### T5.2. Pin, export, import — `[ ]`
+- **Зависимости:** T3.1–T3.3.
+- **Задача:** runtime-сервисы pin/export/import: нативные диалоги в Rust, экспорт
+  `winget export` (или собственный совместимый формат), парсер импорта, `ImportPlan`
+  (новые/обновления/уже установлены/недоступны), preview + `apply_import` батчем через
+  очередь, pin-операции и best-effort отображение, UI в Installed/Settings. Тесты
+  парсера/плана с фикстурами.
+
+### T5.3. Tray, single instance, уведомления, выход — `[ ]`
+- **Зависимости:** T1.3, T3.3.
+- **Задача:** tray-иконка и меню, single-instance, close-to-tray, уведомления о
+  завершении батча/ошибке при неактивном окне, подтверждение выхода при активных job'ах,
+  корректное завершение (отмена, Interrupted, flush, shutdown helper'а), настройки
+  поведения окна.
+
+### T5.4. Settings, диагностика, i18n, темы, updater — `[ ]`
+- **Зависимости:** T3.3.
+- **Задача:** полный экран настроек (установка по умолчанию, уведомления, трей, тема,
+  язык ru/en, история/логи, провайдеры, обновления), экспорт диагностики (нативный
+  диалог, версии, статусы, последние ошибки), i18n ru/en, светлая/тёмная/системная тема,
+  `tauri-plugin-updater` (подписанный манифест, отложенное применение при активных
+  job'ах/helper'е) с конфигом-заглушкой для ключей.
+
+### T5.5. Логи, panic hook, retention — `[ ]`
+- **Зависимости:** T3.2.
+- **Задача:** tracing с полями job_id/provider/action/hresult, rolling-логи, panic hook
+  (в т.ч. helper), retention/очистка истории и логов, ротация, `report_frontend_error`,
+  маскирование чувствительного.
+
+---
+
+## Фаза 6. Стабилизация и релиз
+
+### T6.1. Сборка установщика и брендинг — `[ ]`
+- **Зависимости:** T5.
+- **Задача:** иконки/логотипы, `tauri.conf.json` (identifier, NSIS per-machine,
+  WebView2 bootstrapper, updater endpoint/pubkey placeholders), манифест helper'а в
+  сборке, build-скрипт/документация подписи (Authenticode + minisign), проверка
+  `cargo tauri build` (NSIS) и состава установки; без реальных сертификатов.
+
+### T6.2. QA-матрица, E2E, производительность, доступность — `[ ]`
+- **Зависимости:** T5.
+- **Задача:** сценарии ручной проверки в `docs/qa-matrix.md` (Win10/11, ru/en, admin/
+  standard, UAC accept/deny, offline, msstore, отмена, рестарт, обновление приложения),
+  E2E smoke (если возможно через tauri-driver/Playwright), перф-бюджеты (старт, поиск,
+  события), аудит доступности, проверка CSP/capabilities, `cargo deny`.
+
+### T6.3. Релизная документация и CI — `[ ]`
+- **Зависимости:** T6.1, T6.2.
+- **Задача:** финализировать `README.md` (возможности, сборка, запуск, ограничения),
+  `.github/workflows/ci.yml` (fmt, clippy, test, frontend, `tauri build`), release-workflow
+  с заготовкой подписи, обновить `architecture.md`/ADR по фактическим решениям,
+  чек-лист известных ограничений.
+
+---
+
+## Журнал выполнения
+
+| Дата | Пункт | Результат проверки | Коммит |
+|---|---|---|---|
+| 2026-12-31 | T0.1 | `cargo check --workspace` — ok (placeholders) | — |

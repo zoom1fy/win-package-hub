@@ -1,0 +1,8 @@
+[package]
+name = "winget-poc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+
