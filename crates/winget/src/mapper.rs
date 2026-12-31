@@ -18,11 +18,13 @@
 //!   are kept.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use wingui_core::{
-    AgreementKind, InstallScopeInfo, InstalledPackage, PackageDetails, PackageRef, PackageSummary,
+    AgreementKind, InstallMode, InstallRequest, InstallScope, InstallScopeInfo, InstalledPackage,
+    JobId, OpOutcome, PackageDetails, PackageRef, PackageSummary, Phase, ProgressEvent,
     ProviderError, ProviderId, ProviderInfo, ProviderStatus, SearchResult, SourceInfo,
-    UpgradeCandidate, Version, MAX_SOURCE_LEN,
+    UninstallRequest, UpgradeCandidate, UpgradeRequest, Version, MAX_SOURCE_LEN,
 };
 
 use crate::dto::{
@@ -30,6 +32,10 @@ use crate::dto::{
     UpgradeHit,
 };
 use crate::error::WingetError;
+use crate::mutation::{
+    MutationMode, MutationOptions, MutationOutcome, MutationPhase, MutationProgress, MutationScope,
+    MutationStatus, UninstallOptions,
+};
 
 /// Human-readable provider name used in [`ProviderInfo::name`].
 pub(crate) const PROVIDER_DISPLAY_NAME: &str = "Windows Package Manager";
@@ -43,6 +49,14 @@ pub(crate) const HRESULT_WINMD_MISSING: i32 = 0x8007_3D54u32 as i32;
 /// `REGDB_E_CLASSNOTREG`: the winget out-of-proc COM class is not registered
 /// (Desktop App Installer is not installed).
 pub(crate) const HRESULT_CLASS_NOT_REGISTERED: i32 = 0x8004_0154u32 as i32;
+/// `E_ACCESSDENIED`: the operation needs administrator rights (elevation).
+pub(crate) const HRESULT_ACCESS_DENIED: i32 = 0x8007_0005u32 as i32;
+/// `APPINSTALLER_CLI_ERROR_INVALID_CL_ARGUMENTS` (`0x8A150002`): the CLI rejected its
+/// arguments.
+pub(crate) const CLI_EXIT_INVALID_ARGUMENTS: u32 = 0x8A15_0002;
+/// winget CLI exit code observed for `winget pin add/remove --id <unknown>` on winget
+/// 1.30.320 (`0x8A150014`, no matching installed package/application found).
+pub(crate) const CLI_EXIT_NO_APPLICATIONS_FOUND: u32 = 0x8A15_0014;
 
 /// Status reason: WinMD is missing next to the executable.
 pub(crate) const REASON_WINMD_MISSING: &str = "winmd_missing";
@@ -438,7 +452,8 @@ fn format_find_packages_failure(
 /// Maps a [`WingetError`] to a [`ProviderError`].
 ///
 /// * `Com` with `0x80073D54` → `Unavailable { reason: "winmd_missing" }`;
-///   `0x80040154` → `Unavailable { reason: "app_installer_missing" }`; other COM failures
+///   `0x80040154` → `Unavailable { reason: "app_installer_missing" }`;
+///   `0x80070005` (`E_ACCESSDENIED`) → `RequiresElevation`; other COM failures
 ///   → `Unavailable { reason: "com_error" }` (details include operation and HRESULT).
 /// * `CatalogConnect` with `SourceAgreementsNotAccepted` → `AgreementsRequired`
 ///   (`AgreementKind::Source`); other connect failures → `Unavailable`.
@@ -453,6 +468,10 @@ fn format_find_packages_failure(
 ///   (the version is not carried by `ProviderError::NotFound`).
 /// * `LogPath` (mutations only) → `Protocol`.
 /// * `WorkerUnavailable` → `Unavailable { reason: "worker_unavailable" }`.
+/// * CLI failures: `CliNotFound`/`CliSpawn` → `Unavailable` with `winget_cli_*` reasons;
+///   `CliCancelled` → `Cancelled`; `CliTimeout` → `Timeout { operation: "winget_cli" }`
+///   (pin/export callers use [`map_cli_error`] to report the real operation name);
+///   `CliFailed` → `Protocol` with the exit code and captured output.
 pub(crate) fn map_winget_error(
     error: WingetError,
     provider: &ProviderId,
@@ -464,6 +483,11 @@ pub(crate) fn map_winget_error(
             code,
             message,
         } => {
+            if code == HRESULT_ACCESS_DENIED {
+                return ProviderError::RequiresElevation {
+                    package: package.cloned(),
+                };
+            }
             let raw = format!(
                 "COM call `{operation}` failed with HRESULT 0x{:08X}: {message}",
                 code as u32
@@ -582,7 +606,476 @@ pub(crate) fn map_winget_error(
             reason: REASON_WORKER_UNAVAILABLE.to_owned(),
             details: Some(message),
         },
+        WingetError::CliNotFound => ProviderError::Unavailable {
+            reason: "winget_cli_not_found".to_owned(),
+            details: Some(
+                "winget.exe was not found on PATH or in %LOCALAPPDATA%\\Microsoft\\WindowsApps"
+                    .to_owned(),
+            ),
+        },
+        WingetError::CliSpawn { program, message } => ProviderError::Unavailable {
+            reason: "winget_cli_spawn_failed".to_owned(),
+            details: Some(format!("failed to run `{program}`: {message}")),
+        },
+        WingetError::CliTimeout { .. } => ProviderError::Timeout {
+            operation: "winget_cli",
+        },
+        WingetError::CliCancelled => ProviderError::Cancelled,
+        WingetError::CliFailed {
+            exit_code,
+            stdout,
+            stderr,
+        } => ProviderError::Protocol {
+            message: format!(
+                "winget CLI failed with exit code {}",
+                format_exit_code(exit_code)
+            ),
+            details: Some(cli_output_text(&stdout, &stderr)),
+        },
     }
+}
+
+/// Formats a process exit code as a winget HRESULT-style hex value plus the signed
+/// decimal value Rust reports (`0x8A150014 (-1978335212)`).
+pub(crate) fn format_exit_code(exit_code: Option<i32>) -> String {
+    match exit_code {
+        Some(code) => format!("0x{:08X} ({code})", code as u32),
+        None => "unknown".to_owned(),
+    }
+}
+
+/// Maximum number of characters of CLI output kept in a [`ProviderError`] detail.
+const CLI_ERROR_OUTPUT_MAX_CHARS: usize = 4000;
+
+/// Combines captured CLI stdout/stderr into a single diagnostic string, truncated to a
+/// bounded size (`details` should stay presentable in the UI).
+pub(crate) fn cli_output_text(stdout: &str, stderr: &str) -> String {
+    let mut parts = Vec::new();
+    let out = stdout.trim();
+    if !out.is_empty() {
+        parts.push(format!("stdout:\n{out}"));
+    }
+    let err = stderr.trim();
+    if !err.is_empty() {
+        parts.push(format!("stderr:\n{err}"));
+    }
+    let combined = if parts.is_empty() {
+        "no output".to_owned()
+    } else {
+        parts.join("\n")
+    };
+    truncate_chars(&combined, CLI_ERROR_OUTPUT_MAX_CHARS)
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    let mut truncated: String = text.chars().take(max_chars).collect();
+    truncated.push_str("\n... [truncated]");
+    truncated
+}
+
+/// Maps a CLI [`WingetError`] to a [`ProviderError`] with the real operation name in
+/// `ProviderError::Timeout`.
+///
+/// `CliFailed` is normally classified by the caller ([`map_pin_cli_failure`] /
+/// [`map_export_cli_failure`]); this function provides a generic `Protocol` mapping for it.
+pub(crate) fn map_cli_error(
+    error: WingetError,
+    provider: &ProviderId,
+    operation: &'static str,
+    package: Option<&PackageRef>,
+) -> ProviderError {
+    match error {
+        WingetError::CliTimeout { .. } => ProviderError::Timeout { operation },
+        WingetError::CliFailed {
+            exit_code,
+            stdout,
+            stderr,
+        } => ProviderError::Protocol {
+            message: format!(
+                "winget {operation} failed with exit code {}",
+                format_exit_code(exit_code)
+            ),
+            details: Some(cli_output_text(&stdout, &stderr)),
+        },
+        other => map_winget_error(other, provider, package),
+    }
+}
+
+/// Classifies a non-zero `winget pin add/remove` exit code.
+///
+/// * `0x80070005` (`E_ACCESSDENIED`) → [`ProviderError::RequiresElevation`];
+/// * `0x8A150014` (no matching installed package, observed for `pin add/remove --id` on
+///   1.30.320) → [`ProviderError::NotFound`];
+/// * `0x8A150002` (invalid CLI arguments) → [`ProviderError::InvalidRequest`];
+/// * anything else → [`ProviderError::Protocol`] with the exit code and CLI output.
+pub(crate) fn map_pin_cli_failure(
+    exit_code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+    package: &PackageRef,
+    action: &str,
+) -> ProviderError {
+    let code = exit_code.map(|code| code as u32);
+    let output = cli_output_text(stdout, stderr);
+    match code {
+        Some(code) if code == HRESULT_ACCESS_DENIED as u32 => ProviderError::RequiresElevation {
+            package: Some(package.clone()),
+        },
+        Some(code) if code == CLI_EXIT_NO_APPLICATIONS_FOUND => ProviderError::NotFound {
+            package: package.clone(),
+        },
+        Some(code) if code == CLI_EXIT_INVALID_ARGUMENTS => ProviderError::InvalidRequest(format!(
+            "winget {action} rejected the arguments: {output}"
+        )),
+        _ => ProviderError::Protocol {
+            message: format!(
+                "winget {action} failed with exit code {}",
+                format_exit_code(exit_code)
+            ),
+            details: Some(output),
+        },
+    }
+}
+
+/// Classifies a non-zero `winget export` exit code.
+///
+/// Partial-export warnings on winget 1.30.320 still exit with code 0; a non-zero exit code
+/// is treated as a failure with the captured output in `details` (mapped to `Protocol`),
+/// except `E_ACCESSDENIED` which maps to `RequiresElevation`.
+pub(crate) fn map_export_cli_failure(
+    exit_code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+) -> ProviderError {
+    let code = exit_code.map(|code| code as u32);
+    let output = cli_output_text(stdout, stderr);
+    match code {
+        Some(code) if code == HRESULT_ACCESS_DENIED as u32 => {
+            ProviderError::RequiresElevation { package: None }
+        }
+        _ => ProviderError::Protocol {
+            message: format!(
+                "winget export failed with exit code {}",
+                format_exit_code(exit_code)
+            ),
+            details: Some(output),
+        },
+    }
+}
+
+/// Correlation JSON passed to COM (`CorrelationData`) for a provider job.
+pub(crate) fn correlation_data_for_job(job_id: &JobId) -> String {
+    serde_json::json!({ "job_id": job_id.to_string() }).to_string()
+}
+
+/// Maps core [`InstallScope`] to the winget mutation scope.
+pub(crate) const fn map_install_scope(scope: InstallScope) -> MutationScope {
+    match scope {
+        InstallScope::Any => MutationScope::Any,
+        InstallScope::User => MutationScope::User,
+        InstallScope::Machine => MutationScope::Machine,
+    }
+}
+
+/// Maps core [`InstallMode`] to the winget mutation mode.
+pub(crate) const fn map_install_mode(mode: InstallMode) -> MutationMode {
+    match mode {
+        InstallMode::Default => MutationMode::Default,
+        InstallMode::Silent => MutationMode::Silent,
+        InstallMode::Interactive => MutationMode::Interactive,
+    }
+}
+
+/// Maps an [`InstallRequest`] to winget [`MutationOptions`].
+///
+/// `log_path` and `correlation_data` are supplied by the provider (`%TEMP%` log file and
+/// `{"job_id": ...}`); the request itself carries neither.
+pub(crate) fn install_options_from_request(
+    request: &InstallRequest,
+    log_path: Option<PathBuf>,
+    correlation_data: Option<String>,
+) -> MutationOptions {
+    MutationOptions {
+        version: request
+            .version
+            .as_ref()
+            .map(|version| version.as_str().to_owned()),
+        scope: map_install_scope(request.scope),
+        mode: map_install_mode(request.mode),
+        install_location: request.install_location.clone(),
+        accept_package_agreements: request.accept_package_agreements,
+        skip_dependencies: request.skip_dependencies,
+        log_path,
+        correlation_data,
+    }
+}
+
+/// Maps an [`UpgradeRequest`] to winget [`MutationOptions`] (`install_location` is always
+/// `None`: the request has no install location field).
+pub(crate) fn upgrade_options_from_request(
+    request: &UpgradeRequest,
+    log_path: Option<PathBuf>,
+    correlation_data: Option<String>,
+) -> MutationOptions {
+    MutationOptions {
+        version: request
+            .version
+            .as_ref()
+            .map(|version| version.as_str().to_owned()),
+        scope: map_install_scope(request.scope),
+        mode: map_install_mode(request.mode),
+        install_location: None,
+        accept_package_agreements: request.accept_package_agreements,
+        skip_dependencies: request.skip_dependencies,
+        log_path,
+        correlation_data,
+    }
+}
+
+/// Maps an [`UninstallRequest`] to winget [`UninstallOptions`].
+pub(crate) fn uninstall_options_from_request(
+    request: &UninstallRequest,
+    log_path: Option<PathBuf>,
+    correlation_data: Option<String>,
+) -> UninstallOptions {
+    UninstallOptions {
+        scope: map_install_scope(request.scope),
+        mode: map_install_mode(request.mode),
+        log_path,
+        correlation_data,
+    }
+}
+
+/// Mutable dedupe state for [`map_mutation_progress`]; keep one instance per operation.
+#[derive(Debug, Default)]
+pub(crate) struct ProgressMapState {
+    last_phase: Option<Phase>,
+    last_unknown_state: Option<i32>,
+}
+
+/// Maps one winget progress snapshot to zero, one or two core [`ProgressEvent`]s.
+///
+/// * `Queued` → `Phase::Preparing`;
+/// * `Downloading` → `Phase::Downloading` + `Download { bytes, total, fraction }`;
+/// * `Installing`/`Uninstalling` → `Phase::Installing` + `Install { fraction }`;
+/// * `PostInstall`/`PostUninstall` → `Phase::Finalizing` + `Install { fraction }`;
+/// * `Finished` → nothing (terminal state; the final result is reported via `OpOutcome`);
+/// * `Unknown(raw)` → one `Message` per distinct raw value (never treated as a phase).
+///
+/// A `Phase` event is emitted only when the mapped phase changes. Fractions are clamped to
+/// `0.0..=1.0`; non-finite values become `None` (download falls back to `bytes / total`).
+pub(crate) fn map_mutation_progress(
+    progress: &MutationProgress,
+    state: &mut ProgressMapState,
+) -> Vec<ProgressEvent> {
+    let mut events = Vec::new();
+    let (phase, metric) = match progress.phase {
+        MutationPhase::Queued => (Some(Phase::Preparing), None),
+        MutationPhase::Downloading => {
+            let total = (progress.bytes_required > 0).then_some(progress.bytes_required);
+            let fraction = normalize_fraction(progress.download_fraction).or_else(|| {
+                total.map(|total| {
+                    (progress.bytes_downloaded as f64 / total as f64).clamp(0.0, 1.0) as f32
+                })
+            });
+            (
+                Some(Phase::Downloading),
+                Some(ProgressEvent::Download {
+                    bytes: progress.bytes_downloaded,
+                    total,
+                    fraction,
+                }),
+            )
+        }
+        MutationPhase::Installing | MutationPhase::Uninstalling => (
+            Some(Phase::Installing),
+            Some(ProgressEvent::install(normalize_fraction(
+                progress.install_fraction,
+            ))),
+        ),
+        MutationPhase::PostInstall | MutationPhase::PostUninstall => (
+            Some(Phase::Finalizing),
+            Some(ProgressEvent::install(normalize_fraction(
+                progress.install_fraction,
+            ))),
+        ),
+        MutationPhase::Finished => return events,
+        MutationPhase::Unknown(raw) => {
+            if state.last_unknown_state != Some(raw) {
+                state.last_unknown_state = Some(raw);
+                events.push(ProgressEvent::message(format!(
+                    "winget progress state {raw}"
+                )));
+            }
+            return events;
+        }
+    };
+    if let Some(phase) = phase {
+        if state.last_phase != Some(phase) {
+            state.last_phase = Some(phase);
+            events.push(ProgressEvent::Phase(phase));
+        }
+    }
+    if let Some(metric) = metric {
+        events.push(metric);
+    }
+    events
+}
+
+fn normalize_fraction(value: f64) -> Option<f32> {
+    if value.is_finite() {
+        Some(value.clamp(0.0, 1.0) as f32)
+    } else {
+        None
+    }
+}
+
+/// Lowercase label for logging core phases.
+pub(crate) const fn phase_label(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Preparing => "preparing",
+        Phase::Downloading => "downloading",
+        Phase::Installing => "installing",
+        Phase::Finalizing => "finalizing",
+    }
+}
+
+/// Maps a winget [`MutationOutcome`] to a core [`OpOutcome`] or [`ProviderError`].
+///
+/// * `Success` → `OpOutcome` with `installed_version` (when non-empty) and
+///   `reboot_required`; `already_satisfied` stays `false` (winget `Success` does not tell
+///   us whether anything changed).
+/// * `Cancelled` → [`ProviderError::Cancelled`].
+/// * any other status with `extended_error_code == 0x80070005` (`E_ACCESSDENIED`) →
+///   [`ProviderError::RequiresElevation`] (elevation wins over the generic status).
+/// * `BlockedByPolicy` → `BlockedByPolicy`;
+/// * `DownloadError` → `Download` (`hresult` = extended error);
+/// * `InstallError`/`UninstallError` → `InstallerFailed` (`hresult` = non-zero extended
+///   error, `exit_code` = non-zero installer error);
+/// * `NoApplicableInstallers` → `NoApplicableInstaller`;
+/// * `NoApplicableUpgrade` → `NoApplicableUpgrade`;
+/// * `PackageAgreementsNotAccepted` → `AgreementsRequired { kind: Package }`;
+/// * `CatalogError`/`InternalError` → `Unavailable` with reason `catalog_error` /
+///   `winget_internal_error`;
+/// * `ManifestError` → `Protocol`; `InvalidOptions` → `InvalidRequest`;
+/// * `Unknown(raw)` → `Protocol` mentioning the raw value.
+///
+/// Every non-success mapping carries a message with the status name and the extended /
+/// installer codes in hex and decimal (see [`failure_message`]).
+pub(crate) fn map_mutation_outcome(
+    outcome: MutationOutcome,
+    package: &PackageRef,
+) -> Result<OpOutcome, ProviderError> {
+    if outcome.status == MutationStatus::Success {
+        let mut result = OpOutcome::success().with_reboot_required(outcome.reboot_required);
+        if let Some(version) = outcome
+            .installed_version
+            .filter(|version| !version.is_empty())
+        {
+            result = result.with_installed_version(Version::new(version));
+        }
+        return Ok(result);
+    }
+    if outcome.status == MutationStatus::Cancelled {
+        return Err(ProviderError::Cancelled);
+    }
+    let text = failure_message(&outcome);
+    if outcome.extended_error_code == Some(HRESULT_ACCESS_DENIED) {
+        return Err(ProviderError::RequiresElevation {
+            package: Some(package.clone()),
+        });
+    }
+    let error = match outcome.status {
+        MutationStatus::BlockedByPolicy => ProviderError::BlockedByPolicy {
+            details: Some(text),
+        },
+        MutationStatus::CatalogError => ProviderError::Unavailable {
+            reason: "catalog_error".to_owned(),
+            details: Some(text),
+        },
+        MutationStatus::InternalError => ProviderError::Unavailable {
+            reason: "winget_internal_error".to_owned(),
+            details: Some(text),
+        },
+        MutationStatus::InvalidOptions => ProviderError::InvalidRequest(text),
+        MutationStatus::DownloadError => ProviderError::Download {
+            message: text,
+            url: None,
+            hresult: outcome.extended_error_code.filter(|code| *code != 0),
+        },
+        MutationStatus::InstallError | MutationStatus::UninstallError => {
+            ProviderError::InstallerFailed {
+                hresult: outcome.extended_error_code.filter(|code| *code != 0),
+                exit_code: outcome.installer_error_code.filter(|code| *code != 0),
+                message: text,
+            }
+        }
+        MutationStatus::ManifestError => ProviderError::Protocol {
+            message: "winget failed to process the package manifest (ManifestError)".to_owned(),
+            details: Some(text),
+        },
+        MutationStatus::NoApplicableInstallers => ProviderError::NoApplicableInstaller {
+            package: package.clone(),
+            details: Some(text),
+        },
+        MutationStatus::NoApplicableUpgrade => ProviderError::NoApplicableUpgrade {
+            package: package.clone(),
+            details: Some(text),
+        },
+        MutationStatus::PackageAgreementsNotAccepted => ProviderError::AgreementsRequired {
+            kind: AgreementKind::Package,
+            package: Some(package.clone()),
+            source_id: None,
+        },
+        MutationStatus::Unknown(raw) => ProviderError::Protocol {
+            message: format!("winget returned unrecognized mutation status {raw}"),
+            details: Some(text),
+        },
+        // `Success` and `Cancelled` are handled above; this arm keeps the match total
+        // without panicking if the order of checks ever changes.
+        MutationStatus::Success | MutationStatus::Cancelled => ProviderError::Protocol {
+            message: format!("unexpected winget mutation status {}", outcome.status),
+            details: Some(text),
+        },
+    };
+    Err(error)
+}
+
+/// Human-readable failure text with the status name and extended/installer codes.
+///
+/// Prefers `outcome.message` when it was produced by the client (it already starts with
+/// the status name and contains both codes in hex/decimal); otherwise builds the text from
+/// the structured fields and appends any free-form message.
+fn failure_message(outcome: &MutationOutcome) -> String {
+    if let Some(message) = outcome
+        .message
+        .as_deref()
+        .map(str::trim)
+        .filter(|message| !message.is_empty())
+    {
+        if message.starts_with(outcome.status.as_str()) {
+            return message.to_owned();
+        }
+    }
+    let mut parts = vec![outcome.status.to_string()];
+    if let Some(code) = outcome.extended_error_code {
+        parts.push(format!("extended error 0x{:08X}", code as u32));
+    }
+    if let Some(code) = outcome.installer_error_code.filter(|code| *code != 0) {
+        parts.push(format!("installer error code {code} (0x{code:08X})"));
+    }
+    if let Some(message) = outcome
+        .message
+        .as_deref()
+        .map(str::trim)
+        .filter(|message| !message.is_empty())
+    {
+        parts.push(message.to_owned());
+    }
+    parts.join("; ")
 }
 
 #[cfg(test)]
@@ -1111,20 +1604,15 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
 
+        // E_ACCESSDENIED from COM means the operation needs elevation, not a generic
+        // unavailable error.
         let err = map_winget_error(com_error(0x8007_0005), &provider(), None);
-        match &err {
-            ProviderError::Unavailable { reason, details } => {
-                assert_eq!(reason, "com_error");
-                let details = details.as_deref().unwrap();
-                assert!(details.contains("0x80070005"), "{details}");
-                assert!(
-                    details.contains("CoCreateInstance(PackageManager)"),
-                    "{details}"
-                );
-            }
-            other => panic!("unexpected {other:?}"),
-        }
+        assert_eq!(err, ProviderError::RequiresElevation { package: None });
         assert!(!err.is_retryable());
+
+        let pkg = PackageRef::new(provider(), "Git.Git").with_source("winget");
+        let err = map_winget_error(com_error(0x8007_0005), &provider(), Some(&pkg));
+        assert_eq!(err, ProviderError::RequiresElevation { package: Some(pkg) });
     }
 
     #[test]
@@ -1365,5 +1853,764 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
         assert!(!err.is_retryable());
+    }
+
+    fn sample_package() -> PackageRef {
+        PackageRef::new(provider(), "Git.Git").with_source("winget")
+    }
+
+    fn mutation_outcome(status: MutationStatus) -> MutationOutcome {
+        MutationOutcome {
+            status,
+            installed_version: None,
+            reboot_required: false,
+            extended_error_code: None,
+            installer_error_code: None,
+            message: None,
+            log_path: None,
+            correlation_data: None,
+        }
+    }
+
+    fn progress(
+        phase: MutationPhase,
+        raw_state: i32,
+        bytes_downloaded: u64,
+        bytes_required: u64,
+        download_fraction: f64,
+        install_fraction: f64,
+    ) -> MutationProgress {
+        MutationProgress {
+            phase,
+            raw_state,
+            bytes_downloaded,
+            bytes_required,
+            download_fraction,
+            install_fraction,
+        }
+    }
+
+    #[test]
+    fn request_options_mapping_covers_all_fields_and_enums() {
+        assert_eq!(map_install_scope(InstallScope::Any), MutationScope::Any);
+        assert_eq!(map_install_scope(InstallScope::User), MutationScope::User);
+        assert_eq!(
+            map_install_scope(InstallScope::Machine),
+            MutationScope::Machine
+        );
+        assert_eq!(
+            map_install_mode(InstallMode::Default),
+            MutationMode::Default
+        );
+        assert_eq!(map_install_mode(InstallMode::Silent), MutationMode::Silent);
+        assert_eq!(
+            map_install_mode(InstallMode::Interactive),
+            MutationMode::Interactive
+        );
+
+        let log_path = PathBuf::from(r"C:\Temp\wingui-logs\job.log");
+        let mut install = InstallRequest::new(sample_package());
+        install.version = Some(Version::new("2.47.1"));
+        install.scope = InstallScope::User;
+        install.mode = InstallMode::Silent;
+        install.install_location = Some(r"C:\Apps\Git".to_owned());
+        install.accept_package_agreements = true;
+        install.skip_dependencies = true;
+        let options = install_options_from_request(
+            &install,
+            Some(log_path.clone()),
+            Some(r#"{"job_id":"j1"}"#.to_owned()),
+        );
+        assert_eq!(
+            options,
+            MutationOptions {
+                version: Some("2.47.1".to_owned()),
+                scope: MutationScope::User,
+                mode: MutationMode::Silent,
+                install_location: Some(r"C:\Apps\Git".to_owned()),
+                accept_package_agreements: true,
+                skip_dependencies: true,
+                log_path: Some(log_path.clone()),
+                correlation_data: Some(r#"{"job_id":"j1"}"#.to_owned()),
+            }
+        );
+        assert_eq!(
+            install_options_from_request(&InstallRequest::new(sample_package()), None, None),
+            MutationOptions::default()
+        );
+
+        let mut upgrade = UpgradeRequest::new(sample_package());
+        upgrade.version = Some(Version::new("3.0.0"));
+        upgrade.scope = InstallScope::Machine;
+        upgrade.mode = InstallMode::Interactive;
+        upgrade.accept_package_agreements = true;
+        upgrade.skip_dependencies = true;
+        let options = upgrade_options_from_request(
+            &upgrade,
+            Some(log_path.clone()),
+            Some(r#"{"job_id":"j2"}"#.to_owned()),
+        );
+        assert_eq!(
+            options,
+            MutationOptions {
+                version: Some("3.0.0".to_owned()),
+                scope: MutationScope::Machine,
+                mode: MutationMode::Interactive,
+                install_location: None,
+                accept_package_agreements: true,
+                skip_dependencies: true,
+                log_path: Some(log_path.clone()),
+                correlation_data: Some(r#"{"job_id":"j2"}"#.to_owned()),
+            }
+        );
+        assert_eq!(
+            upgrade_options_from_request(&UpgradeRequest::new(sample_package()), None, None),
+            MutationOptions::default()
+        );
+
+        let mut uninstall = UninstallRequest::new(sample_package());
+        uninstall.scope = InstallScope::Machine;
+        uninstall.mode = InstallMode::Silent;
+        let options = uninstall_options_from_request(
+            &uninstall,
+            Some(log_path.clone()),
+            Some(r#"{"job_id":"j3"}"#.to_owned()),
+        );
+        assert_eq!(
+            options,
+            UninstallOptions {
+                scope: MutationScope::Machine,
+                mode: MutationMode::Silent,
+                log_path: Some(log_path),
+                correlation_data: Some(r#"{"job_id":"j3"}"#.to_owned()),
+            }
+        );
+        assert_eq!(
+            uninstall_options_from_request(&UninstallRequest::new(sample_package()), None, None),
+            UninstallOptions::default()
+        );
+    }
+
+    #[test]
+    fn correlation_data_contains_job_id() {
+        let job_id = JobId::new_v7();
+        let value: serde_json::Value =
+            serde_json::from_str(&correlation_data_for_job(&job_id)).unwrap();
+        assert_eq!(value, serde_json::json!({ "job_id": job_id.to_string() }));
+    }
+
+    #[test]
+    fn progress_mapping_covers_phases_and_dedupes_phase_events() {
+        let mut state = ProgressMapState::default();
+
+        // Queued -> Preparing (once).
+        assert_eq!(
+            map_mutation_progress(
+                &progress(MutationPhase::Queued, 0, 0, 0, 0.0, 0.0),
+                &mut state
+            ),
+            vec![ProgressEvent::Phase(Phase::Preparing)]
+        );
+        assert!(map_mutation_progress(
+            &progress(MutationPhase::Queued, 0, 0, 0, 0.0, 0.0),
+            &mut state
+        )
+        .is_empty());
+
+        // Downloading -> Phase + Download on the first sample, then only Download.
+        assert_eq!(
+            map_mutation_progress(
+                &progress(MutationPhase::Downloading, 1, 50, 100, 0.5, 0.0),
+                &mut state
+            ),
+            vec![
+                ProgressEvent::Phase(Phase::Downloading),
+                ProgressEvent::Download {
+                    bytes: 50,
+                    total: Some(100),
+                    fraction: Some(0.5),
+                },
+            ]
+        );
+        assert_eq!(
+            map_mutation_progress(
+                &progress(MutationPhase::Downloading, 1, 75, 100, 0.75, 0.0),
+                &mut state
+            ),
+            vec![ProgressEvent::Download {
+                bytes: 75,
+                total: Some(100),
+                fraction: Some(0.75),
+            }]
+        );
+
+        // Installing / Uninstalling both map to Installing.
+        assert_eq!(
+            map_mutation_progress(
+                &progress(MutationPhase::Installing, 2, 100, 100, 1.0, 0.5),
+                &mut state
+            ),
+            vec![
+                ProgressEvent::Phase(Phase::Installing),
+                ProgressEvent::Install {
+                    fraction: Some(0.5)
+                },
+            ]
+        );
+        assert_eq!(
+            map_mutation_progress(
+                &progress(MutationPhase::Uninstalling, 1, 0, 0, 0.0, 1.0),
+                &mut state
+            ),
+            vec![ProgressEvent::Install {
+                fraction: Some(1.0)
+            }]
+        );
+
+        // PostInstall / PostUninstall both map to Finalizing.
+        assert_eq!(
+            map_mutation_progress(
+                &progress(MutationPhase::PostInstall, 3, 100, 100, 1.0, 0.5),
+                &mut state
+            ),
+            vec![
+                ProgressEvent::Phase(Phase::Finalizing),
+                ProgressEvent::Install {
+                    fraction: Some(0.5)
+                },
+            ]
+        );
+        assert_eq!(
+            map_mutation_progress(
+                &progress(MutationPhase::PostUninstall, 2, 0, 0, 0.0, 1.0),
+                &mut state
+            ),
+            vec![ProgressEvent::Install {
+                fraction: Some(1.0)
+            }]
+        );
+
+        // Finished is terminal and never emitted as progress.
+        assert!(map_mutation_progress(
+            &progress(MutationPhase::Finished, 4, 100, 100, 1.0, 1.0),
+            &mut state
+        )
+        .is_empty());
+        assert_eq!(state.last_phase, Some(Phase::Finalizing));
+    }
+
+    #[test]
+    fn progress_mapping_handles_missing_or_invalid_fractions() {
+        // Unknown total and non-finite fraction -> None fraction/total.
+        let mut state = ProgressMapState::default();
+        assert_eq!(
+            map_mutation_progress(
+                &progress(MutationPhase::Downloading, 1, 10, 0, f64::NAN, 0.0),
+                &mut state
+            ),
+            vec![
+                ProgressEvent::Phase(Phase::Downloading),
+                ProgressEvent::Download {
+                    bytes: 10,
+                    total: None,
+                    fraction: None,
+                },
+            ]
+        );
+
+        // Non-finite winget fraction falls back to bytes / total.
+        let mut state = ProgressMapState::default();
+        let events = map_mutation_progress(
+            &progress(MutationPhase::Downloading, 1, 25, 100, f64::INFINITY, 0.0),
+            &mut state,
+        );
+        assert_eq!(
+            events[1],
+            ProgressEvent::Download {
+                bytes: 25,
+                total: Some(100),
+                fraction: Some(0.25),
+            }
+        );
+
+        // Fractions are clamped to 0..=1 and non-finite install fractions become None.
+        let events = map_mutation_progress(
+            &progress(MutationPhase::Downloading, 1, 150, 100, 1.5, 0.0),
+            &mut state,
+        );
+        assert_eq!(
+            events.last(),
+            Some(&ProgressEvent::Download {
+                bytes: 150,
+                total: Some(100),
+                fraction: Some(1.0),
+            })
+        );
+        let events = map_mutation_progress(
+            &progress(MutationPhase::Installing, 2, 0, 0, 0.0, f64::NAN),
+            &mut state,
+        );
+        assert_eq!(
+            events.last(),
+            Some(&ProgressEvent::Install { fraction: None })
+        );
+        let events = map_mutation_progress(
+            &progress(MutationPhase::Installing, 2, 0, 0, 0.0, -0.5),
+            &mut state,
+        );
+        assert_eq!(
+            events.last(),
+            Some(&ProgressEvent::Install {
+                fraction: Some(0.0)
+            })
+        );
+    }
+
+    #[test]
+    fn progress_mapping_reports_unknown_states_as_messages_once() {
+        let mut state = ProgressMapState::default();
+        assert_eq!(
+            map_mutation_progress(
+                &progress(MutationPhase::Unknown(9), 9, 0, 0, 0.0, 0.0),
+                &mut state
+            ),
+            vec![ProgressEvent::Message("winget progress state 9".to_owned())]
+        );
+        assert!(map_mutation_progress(
+            &progress(MutationPhase::Unknown(9), 9, 0, 0, 0.0, 0.0),
+            &mut state
+        )
+        .is_empty());
+        assert_eq!(
+            map_mutation_progress(
+                &progress(MutationPhase::Unknown(10), 10, 0, 0, 0.0, 0.0),
+                &mut state
+            ),
+            vec![ProgressEvent::Message(
+                "winget progress state 10".to_owned()
+            )]
+        );
+        assert_eq!(state.last_phase, None);
+        assert_eq!(phase_label(Phase::Preparing), "preparing");
+        assert_eq!(phase_label(Phase::Downloading), "downloading");
+        assert_eq!(phase_label(Phase::Installing), "installing");
+        assert_eq!(phase_label(Phase::Finalizing), "finalizing");
+    }
+
+    #[test]
+    fn mutation_outcome_success_maps_installed_version_and_reboot() {
+        let pkg = sample_package();
+        let mut out = mutation_outcome(MutationStatus::Success);
+        out.installed_version = Some("2.47.1".to_owned());
+        out.reboot_required = true;
+        // Codes are ignored on success.
+        out.extended_error_code = Some(0);
+        out.installer_error_code = Some(0);
+        assert_eq!(
+            map_mutation_outcome(out, &pkg).unwrap(),
+            OpOutcome {
+                installed_version: Some(Version::new("2.47.1")),
+                reboot_required: true,
+                already_satisfied: false,
+                message: None,
+            }
+        );
+
+        assert_eq!(
+            map_mutation_outcome(mutation_outcome(MutationStatus::Success), &pkg).unwrap(),
+            OpOutcome::success()
+        );
+
+        let mut out = mutation_outcome(MutationStatus::Success);
+        out.installed_version = Some(String::new());
+        assert_eq!(
+            map_mutation_outcome(out, &pkg).unwrap().installed_version,
+            None
+        );
+    }
+
+    #[test]
+    fn mutation_outcome_cancelled_and_elevation_mapping() {
+        let pkg = sample_package();
+        assert_eq!(
+            map_mutation_outcome(mutation_outcome(MutationStatus::Cancelled), &pkg).unwrap_err(),
+            ProviderError::Cancelled
+        );
+        // Cancelled wins over an accidental E_ACCESSDENIED code.
+        let mut out = mutation_outcome(MutationStatus::Cancelled);
+        out.extended_error_code = Some(HRESULT_ACCESS_DENIED);
+        assert_eq!(
+            map_mutation_outcome(out, &pkg).unwrap_err(),
+            ProviderError::Cancelled
+        );
+
+        // E_ACCESSDENIED in ExtendedErrorCode always means elevation for non-success.
+        for status in [
+            MutationStatus::InstallError,
+            MutationStatus::UninstallError,
+            MutationStatus::BlockedByPolicy,
+            MutationStatus::DownloadError,
+            MutationStatus::InternalError,
+        ] {
+            let mut out = mutation_outcome(status);
+            out.extended_error_code = Some(HRESULT_ACCESS_DENIED);
+            out.installer_error_code = Some(1603);
+            out.message = Some("Access is denied.".to_owned());
+            assert_eq!(
+                map_mutation_outcome(out, &pkg).unwrap_err(),
+                ProviderError::RequiresElevation {
+                    package: Some(pkg.clone())
+                },
+                "status {status:?} with E_ACCESSDENIED must map to RequiresElevation"
+            );
+        }
+    }
+
+    #[test]
+    fn mutation_outcome_installer_download_and_agreement_errors() {
+        let pkg = sample_package();
+
+        let mut out = mutation_outcome(MutationStatus::DownloadError);
+        out.extended_error_code = Some(0x8A15_0005u32 as i32);
+        match map_mutation_outcome(out, &pkg).unwrap_err() {
+            ProviderError::Download {
+                message,
+                url,
+                hresult,
+            } => {
+                assert!(message.contains("DownloadError"), "{message}");
+                assert!(message.contains("0x8A150005"), "{message}");
+                assert_eq!(url, None);
+                assert_eq!(hresult, Some(0x8A15_0005u32 as i32));
+            }
+            other => panic!("expected Download, got {other:?}"),
+        }
+
+        let mut out = mutation_outcome(MutationStatus::InstallError);
+        out.extended_error_code = Some(0x8A15_0006u32 as i32);
+        out.installer_error_code = Some(1603);
+        match map_mutation_outcome(out, &pkg).unwrap_err() {
+            ProviderError::InstallerFailed {
+                hresult,
+                exit_code,
+                message,
+            } => {
+                assert_eq!(hresult, Some(0x8A15_0006u32 as i32));
+                assert_eq!(exit_code, Some(1603));
+                assert!(message.contains("InstallError"), "{message}");
+                assert!(message.contains("0x8A150006"), "{message}");
+                assert!(
+                    message.contains("installer error code 1603 (0x00000643)"),
+                    "{message}"
+                );
+            }
+            other => panic!("expected InstallerFailed, got {other:?}"),
+        }
+
+        // Zero extended/installer codes become None.
+        let mut out = mutation_outcome(MutationStatus::UninstallError);
+        out.extended_error_code = Some(0);
+        out.installer_error_code = Some(0);
+        match map_mutation_outcome(out, &pkg).unwrap_err() {
+            ProviderError::InstallerFailed {
+                hresult,
+                exit_code,
+                message,
+            } => {
+                assert_eq!(hresult, None);
+                assert_eq!(exit_code, None);
+                assert!(message.contains("UninstallError"), "{message}");
+            }
+            other => panic!("expected InstallerFailed, got {other:?}"),
+        }
+
+        // UninstallError with an installer code and no HRESULT.
+        let mut out = mutation_outcome(MutationStatus::UninstallError);
+        out.installer_error_code = Some(3010);
+        match map_mutation_outcome(out, &pkg).unwrap_err() {
+            ProviderError::InstallerFailed {
+                hresult,
+                exit_code,
+                message,
+            } => {
+                assert_eq!(hresult, None);
+                assert_eq!(exit_code, Some(3010));
+                assert!(message.contains("3010"), "{message}");
+            }
+            other => panic!("expected InstallerFailed, got {other:?}"),
+        }
+
+        let err = map_mutation_outcome(
+            mutation_outcome(MutationStatus::NoApplicableInstallers),
+            &pkg,
+        )
+        .unwrap_err();
+        match err {
+            ProviderError::NoApplicableInstaller { package, details } => {
+                assert_eq!(package, pkg);
+                assert!(details.unwrap().contains("NoApplicableInstallers"));
+            }
+            other => panic!("expected NoApplicableInstaller, got {other:?}"),
+        }
+
+        let err = map_mutation_outcome(mutation_outcome(MutationStatus::NoApplicableUpgrade), &pkg)
+            .unwrap_err();
+        match err {
+            ProviderError::NoApplicableUpgrade { package, details } => {
+                assert_eq!(package, pkg);
+                assert!(details.unwrap().contains("NoApplicableUpgrade"));
+            }
+            other => panic!("expected NoApplicableUpgrade, got {other:?}"),
+        }
+
+        let mut out = mutation_outcome(MutationStatus::PackageAgreementsNotAccepted);
+        out.message = Some("PackageAgreementsNotAccepted; user must accept".to_owned());
+        assert_eq!(
+            map_mutation_outcome(out, &pkg).unwrap_err(),
+            ProviderError::AgreementsRequired {
+                kind: AgreementKind::Package,
+                package: Some(pkg),
+                source_id: None,
+            }
+        );
+    }
+
+    #[test]
+    fn mutation_outcome_remaining_statuses_map_to_typed_errors() {
+        let pkg = sample_package();
+
+        let mut out = mutation_outcome(MutationStatus::BlockedByPolicy);
+        out.extended_error_code = Some(0x8A15_0001u32 as i32);
+        match map_mutation_outcome(out, &pkg).unwrap_err() {
+            ProviderError::BlockedByPolicy { details } => {
+                let details = details.unwrap();
+                assert!(details.contains("BlockedByPolicy"), "{details}");
+                assert!(details.contains("0x8A150001"), "{details}");
+            }
+            other => panic!("expected BlockedByPolicy, got {other:?}"),
+        }
+
+        let mut out = mutation_outcome(MutationStatus::CatalogError);
+        out.extended_error_code = Some(0x8A15_0002u32 as i32);
+        match map_mutation_outcome(out, &pkg).unwrap_err() {
+            ProviderError::Unavailable { reason, details } => {
+                assert_eq!(reason, "catalog_error");
+                let details = details.unwrap();
+                assert!(details.contains("CatalogError"), "{details}");
+                assert!(details.contains("0x8A150002"), "{details}");
+            }
+            other => panic!("expected Unavailable, got {other:?}"),
+        }
+
+        let mut out = mutation_outcome(MutationStatus::InternalError);
+        out.extended_error_code = Some(0x8A15_0003u32 as i32);
+        match map_mutation_outcome(out, &pkg).unwrap_err() {
+            ProviderError::Unavailable { reason, details } => {
+                assert_eq!(reason, "winget_internal_error");
+                assert!(details.unwrap().contains("InternalError"));
+            }
+            other => panic!("expected Unavailable, got {other:?}"),
+        }
+
+        let err = map_mutation_outcome(mutation_outcome(MutationStatus::ManifestError), &pkg)
+            .unwrap_err();
+        match err {
+            ProviderError::Protocol { message, details } => {
+                assert!(message.contains("ManifestError"), "{message}");
+                assert!(details.unwrap().contains("ManifestError"));
+            }
+            other => panic!("expected Protocol, got {other:?}"),
+        }
+
+        let mut out = mutation_outcome(MutationStatus::InvalidOptions);
+        out.extended_error_code = Some(0x8007_0057u32 as i32);
+        match map_mutation_outcome(out, &pkg).unwrap_err() {
+            ProviderError::InvalidRequest(message) => {
+                assert!(message.contains("InvalidOptions"), "{message}");
+                assert!(message.contains("0x80070057"), "{message}");
+            }
+            other => panic!("expected InvalidRequest, got {other:?}"),
+        }
+
+        let mut out = mutation_outcome(MutationStatus::Unknown(77));
+        out.message = Some("something new".to_owned());
+        match map_mutation_outcome(out, &pkg).unwrap_err() {
+            ProviderError::Protocol { message, details } => {
+                assert!(message.contains("77"), "{message}");
+                let details = details.unwrap();
+                assert!(details.contains("Unknown(77)"), "{details}");
+                assert!(details.contains("something new"), "{details}");
+            }
+            other => panic!("expected Protocol, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn mutation_outcome_prefers_client_message_when_it_starts_with_status() {
+        let pkg = sample_package();
+        let client_text =
+            "InstallError; extended error 0x8A150006: failed; installer error code 1603 (0x00000643)";
+        let mut out = mutation_outcome(MutationStatus::InstallError);
+        out.extended_error_code = Some(0x8A15_0006u32 as i32);
+        out.installer_error_code = Some(1603);
+        out.message = Some(client_text.to_owned());
+        match map_mutation_outcome(out, &pkg).unwrap_err() {
+            ProviderError::InstallerFailed { message, .. } => assert_eq!(message, client_text),
+            other => panic!("expected InstallerFailed, got {other:?}"),
+        }
+
+        // A free-form message is appended after the canonical status/codes prefix.
+        let mut out = mutation_outcome(MutationStatus::BlockedByPolicy);
+        out.extended_error_code = Some(0x8A15_0001u32 as i32);
+        out.message = Some("blocked by group policy".to_owned());
+        match map_mutation_outcome(out, &pkg).unwrap_err() {
+            ProviderError::BlockedByPolicy { details } => {
+                let details = details.unwrap();
+                assert!(details.starts_with("BlockedByPolicy; "), "{details}");
+                assert!(details.contains("0x8A150001"), "{details}");
+                assert!(details.ends_with("blocked by group policy"), "{details}");
+            }
+            other => panic!("expected BlockedByPolicy, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cli_failure_mapping_for_pin_and_export() {
+        let pkg = sample_package();
+        let denied = HRESULT_ACCESS_DENIED;
+        let not_found = CLI_EXIT_NO_APPLICATIONS_FOUND as i32;
+        let invalid_args = CLI_EXIT_INVALID_ARGUMENTS as i32;
+
+        assert_eq!(
+            map_pin_cli_failure(Some(denied), "", "Access is denied.", &pkg, "pin add"),
+            ProviderError::RequiresElevation {
+                package: Some(pkg.clone())
+            }
+        );
+        assert_eq!(
+            map_pin_cli_failure(
+                Some(not_found),
+                "",
+                "No installed package found",
+                &pkg,
+                "pin add"
+            ),
+            ProviderError::NotFound {
+                package: pkg.clone()
+            }
+        );
+        match map_pin_cli_failure(
+            Some(invalid_args),
+            "",
+            "Invalid arguments",
+            &pkg,
+            "pin remove",
+        ) {
+            ProviderError::InvalidRequest(message) => {
+                assert!(message.contains("pin remove"), "{message}");
+                assert!(message.contains("Invalid arguments"), "{message}");
+            }
+            other => panic!("expected InvalidRequest, got {other:?}"),
+        }
+        match map_pin_cli_failure(
+            Some(0x8A15_0001u32 as i32),
+            "some stdout",
+            "some stderr",
+            &pkg,
+            "pin add",
+        ) {
+            ProviderError::Protocol { message, details } => {
+                assert!(message.contains("pin add"), "{message}");
+                assert!(message.contains("0x8A150001"), "{message}");
+                let details = details.unwrap();
+                assert!(details.contains("stdout:\nsome stdout"), "{details}");
+                assert!(details.contains("stderr:\nsome stderr"), "{details}");
+            }
+            other => panic!("expected Protocol, got {other:?}"),
+        }
+        // Unknown / missing exit code still maps to Protocol with the output text.
+        match map_pin_cli_failure(None, "", "boom", &pkg, "pin add") {
+            ProviderError::Protocol { message, details } => {
+                assert!(message.contains("unknown"), "{message}");
+                assert!(details.unwrap().contains("boom"));
+            }
+            other => panic!("expected Protocol, got {other:?}"),
+        }
+
+        assert_eq!(
+            map_export_cli_failure(Some(denied), "", "denied"),
+            ProviderError::RequiresElevation { package: None }
+        );
+        match map_export_cli_failure(Some(0x8A15_0002u32 as i32), "partial export", "warning") {
+            ProviderError::Protocol { message, details } => {
+                assert!(message.contains("export"), "{message}");
+                assert!(message.contains("0x8A150002"), "{message}");
+                let details = details.unwrap();
+                assert!(details.contains("partial export"), "{details}");
+                assert!(details.contains("warning"), "{details}");
+            }
+            other => panic!("expected Protocol, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cli_error_helper_maps_common_variants() {
+        let pkg = sample_package();
+
+        assert_eq!(
+            map_cli_error(
+                WingetError::CliTimeout { timeout_secs: 120 },
+                &provider(),
+                "export",
+                None
+            ),
+            ProviderError::Timeout {
+                operation: "export"
+            }
+        );
+        assert_eq!(
+            map_cli_error(
+                WingetError::CliCancelled,
+                &provider(),
+                "set_pin",
+                Some(&pkg)
+            ),
+            ProviderError::Cancelled
+        );
+        assert_eq!(
+            map_cli_error(WingetError::CliNotFound, &provider(), "export", None),
+            ProviderError::Unavailable {
+                reason: "winget_cli_not_found".to_owned(),
+                details: Some(
+                    "winget.exe was not found on PATH or in %LOCALAPPDATA%\\Microsoft\\WindowsApps"
+                        .to_owned()
+                ),
+            }
+        );
+        match map_cli_error(
+            WingetError::CliSpawn {
+                program: "winget.exe".to_owned(),
+                message: "access denied".to_owned(),
+            },
+            &provider(),
+            "set_pin",
+            Some(&pkg),
+        ) {
+            ProviderError::Unavailable { reason, details } => {
+                assert_eq!(reason, "winget_cli_spawn_failed");
+                assert!(details.unwrap().contains("access denied"));
+            }
+            other => panic!("expected Unavailable, got {other:?}"),
+        }
+
+        // Direct map_winget_error fallbacks for the CLI variants.
+        assert_eq!(
+            format_exit_code(Some(-1978335212)),
+            "0x8A150014 (-1978335212)"
+        );
+        assert_eq!(format_exit_code(None), "unknown");
+        assert_eq!(cli_output_text("  ", ""), "no output");
+        let long = "x".repeat(CLI_ERROR_OUTPUT_MAX_CHARS + 10);
+        assert!(cli_output_text(&long, "").contains("[truncated]"));
     }
 }
