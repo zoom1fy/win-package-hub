@@ -228,7 +228,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   clippy/fmt.
 - **Выход:** полный `PackageProvider` для winget.
 
-### T3.2. Runtime: исполнение мутаций, refresh, батчи, retry — `[~]`
+### T3.2. Runtime: исполнение мутаций, refresh, батчи, retry — `[x]`
 - **Зависимости:** T1.2, T3.1.
 - **Задача:** подключить реальный провайдер к `JobQueue`: выбор local-исполнения,
   прогресс → snapshot (≤10 Гц), лог-файлы, `DataChanged` после мутаций с debounce,
@@ -260,7 +260,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 
 ## Фаза 4. Повышение прав (helper)
 
-### T4.1. `platform-win` + `elevated-helper` — `[ ]`
+### T4.1. `platform-win` + `elevated-helper` — `[~]`
 - **Зависимости:** T0.4.
 - **Задача:** named pipe server/client (токеновая модель, DACL, impersonation/SID,
   проверка PID/подписи по возможности), `ShellExecuteExW runas` запуск, Job Object
@@ -380,4 +380,5 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 | 2026-12-31 | T0.3 | мутации COM: install→uninstall ripgrep (user scope) ok, отмена на Downloading (1000/1500 мс) → Cancelled, чтения во время install отвечают; 20 unit + doc; тестовый пакет удалён, следов нет; clippy/fmt ok | d185837 |
 | 2026-12-31 | T2.1 | WingetProvider read: 46 unit + 7 live passed (status Ready 1.30.320, search git 5 hits, details Git.Git 81 версий, installed 272, upgrades 33); ARP-ids не проходят PackageRef::validate — вопрос к T2.2/T3.1; clippy/fmt ok | c647c00 |
 | 2026-12-31 | T1.3 | Tauri 2 backend: 28 tests passed (18 unit + 2 event_pump + 8 ipc_flow); bindings.ts сгенерирован (19 команд, app://event); clippy/fmt ok; GUI smoke — T1.5 | 6ebae10 |
-| 2026-12-31 | T3.1 | WingetProvider mutations + CLI pin/export: 83 unit + live export passed (97 пакетов, версии включены, temp удалён); capabilities install/uninstall/upgrade/pinning/rich_progress=true; clippy/fmt ok | см. `feat(winget-mutations-provider)` |
+| 2026-12-31 | T3.1 | WingetProvider mutations + CLI pin/export: 83 unit + live export passed (97 пакетов, версии включены, temp удалён); capabilities install/uninstall/upgrade/pinning/rich_progress=true; clippy/fmt ok | 13073ff |
+| 2026-12-31 | T3.2 | runtime settings-aware UpgradeAll, DataChanged(History), JobError tests; 109 tests passed + live AppService+WingetProvider (Ready 1.30.320, search 5, details 81 версий, installed 272/83 ARP, upgrades 33); clippy/fmt ok | см. `feat(runtime-winget)` |

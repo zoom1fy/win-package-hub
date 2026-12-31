@@ -28,7 +28,9 @@ use wingui_core::{
 };
 
 use crate::error::AppError;
-use crate::events::{AppEvent, EventBus, EventEnvelope, ProviderSnapshot, DEFAULT_EVENT_CAPACITY};
+use crate::events::{
+    AppEvent, DataScope, EventBus, EventEnvelope, ProviderSnapshot, DEFAULT_EVENT_CAPACITY,
+};
 use crate::history::{HistoryPage, HistoryQuery, HistoryStore};
 use crate::jobs::{
     BatchSnapshot, InterruptReason, JobQueue, JobSnapshot, QueueConfig, SubmitRequest, SubmitResult,
@@ -233,7 +235,7 @@ struct AppInner {
     registry: Arc<ProviderRegistry>,
     query: Arc<QueryService>,
     queue: Arc<JobQueue>,
-    settings: SettingsStore,
+    settings: Arc<SettingsStore>,
     history: Arc<HistoryStore>,
     logs: Arc<LogStore>,
     lifecycle: Lifecycle,
@@ -265,7 +267,7 @@ impl AppService {
         for provider in providers {
             registry.register(provider)?;
         }
-        let settings = SettingsStore::load(&config.settings_path)?;
+        let settings = Arc::new(SettingsStore::load(&config.settings_path)?);
         let history = Arc::new(HistoryStore::open(&config.db_path)?);
         let logs = Arc::new(LogStore::new(&config.log_dir)?);
         let query = Arc::new(QueryService::new(
@@ -273,14 +275,18 @@ impl AppService {
             Arc::clone(&bus),
             config.query.clone(),
         ));
-        let queue = Arc::new(JobQueue::new(
-            Arc::clone(&registry),
-            Arc::clone(&bus),
-            Arc::clone(&history),
-            Arc::clone(&logs),
-            Arc::clone(&query),
-            config.queue.clone(),
-        ));
+        // The queue reads `Settings.install` on every `UpgradeAll` submission.
+        let queue = Arc::new(
+            JobQueue::new(
+                Arc::clone(&registry),
+                Arc::clone(&bus),
+                Arc::clone(&history),
+                Arc::clone(&logs),
+                Arc::clone(&query),
+                config.queue.clone(),
+            )
+            .with_settings(Arc::clone(&settings)),
+        );
         Ok(Self {
             inner: Arc::new(AppInner {
                 config,
@@ -342,8 +348,9 @@ impl AppService {
     }
 
     /// Starts background work: recovers unfinished history rows as
-    /// `Interrupted(AppRestart)`, starts the debounced query refresh task and kicks off
-    /// the provider health check in the background.
+    /// `Interrupted(AppRestart)` (emitting [`AppEvent::DataChanged`] with
+    /// [`DataScope::History`] when any row was rewritten), starts the debounced query
+    /// refresh task and kicks off the provider health check in the background.
     ///
     /// Idempotent; returns [`AppError::Shutdown`] if the service was already shut down.
     /// Requires a Tokio runtime.
@@ -368,6 +375,10 @@ impl AppService {
                 count = recovered.len(),
                 "marked unfinished jobs from a previous session as interrupted"
             );
+            // Persisted history rows changed during recovery; let subscribed UIs refetch.
+            self.inner.bus.emit(AppEvent::DataChanged {
+                scope: DataScope::History,
+            });
         }
 
         let cancel = CancellationToken::new();

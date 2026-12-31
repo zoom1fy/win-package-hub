@@ -165,8 +165,10 @@ JobSnapshot { id, batch_id, provider, action, target, title, state, progress, ex
 - Одна мутация на провайдера, FIFO; `RefreshSources` — тоже мутация.
 - Дедупликация одинаковых активных job'ов; конфликт операций над одним пакетом → `Conflict`.
 - `UpgradeAll` — батч: свежий список обновлений → `batch_id` → N job'ов `Upgrade`;
-  отмена батча отменяет ожидающие и текущий; по умолчанию продолжаем после ошибки,
-  в конце сводка.
+  `mode`/`accept_package_agreements`/`skip_dependencies` берутся из `Settings.install` на
+  момент submit, `scope` — из `UpgradeCandidate.scope` (`User`/`Machine`/`Unknown → Any`),
+  `version` — `Some(available_version)`; отмена батча отменяет ожидающие и текущий; по
+  умолчанию продолжаем после ошибки, в конце сводка.
 - Отмена: `Queued → Cancelled`; `Running → Cancelling`, терминальный исход определяет
   провайдер (`Succeeded` или `Cancelled`).
 - Ретрай — новый job из `request_json`, только для retryable-ошибок; `RequiresElevation`
@@ -186,6 +188,10 @@ AppEvent { JobUpdated(JobSnapshot), BatchUpdated(BatchSnapshot), DataChanged { s
 Прогресс коалесится до ~10 Гц на job. Логи не идут через события: пишутся в файл, UI
 опрашивает `get_job_log` при открытой панели (~250 мс). При `RecvError::Lagged` pump
 эмитит `ResyncRequired` → фронт делает `app_snapshot()` + инвалидацию.
+`DataChanged(History)` эмитится после создания/обновления записей истории в SQLite
+(submit — по одному на job/батч, терминальный статус, shutdown, recovery при старте) и
+никогда — при отклонённых запросах, ошибках записи или `ResyncRequired`; runtime историю
+в ответ не перезапрашивает.
 
 ### 6.4. Запросы и кэш
 

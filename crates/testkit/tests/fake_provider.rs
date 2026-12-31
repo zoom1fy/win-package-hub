@@ -299,6 +299,16 @@ async fn default_install_uninstall_upgrade_mutations() {
         .await
         .unwrap();
     assert!(again.already_satisfied);
+    // The full UpgradeRequests are recorded in invocation order (including the fields
+    // FakeCall::Upgrade does not carry).
+    let requests = fake.upgrade_requests();
+    assert_eq!(
+        requests,
+        vec![
+            UpgradeRequest::new(package(&fake, "Git.Git")),
+            UpgradeRequest::new(package(&fake, "Git.Git"))
+        ]
+    );
     // Upgrading a package that is not installed → NoApplicableUpgrade.
     let c = make_ctx();
     assert!(matches!(
@@ -356,9 +366,10 @@ async fn default_install_uninstall_upgrade_mutations() {
     assert_eq!(fake.active_mutations(), 0);
     assert_eq!(fake.max_concurrent_mutations(), 1);
 
-    // force_uninstall style: clearing calls.
+    // force_uninstall style: clearing calls (and the recorded upgrade requests).
     fake.clear_calls();
     assert!(fake.calls().is_empty());
+    assert!(fake.upgrade_requests().is_empty());
 }
 
 #[tokio::test]

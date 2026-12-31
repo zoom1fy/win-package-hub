@@ -301,6 +301,7 @@ struct FakeState {
     packages: Vec<FakePackage>,
     installed: HashMap<String, InstalledInfo>,
     calls: Vec<FakeCall>,
+    upgrade_requests: Vec<UpgradeRequest>,
     scripts: VecDeque<Vec<FakeStep>>,
     delay: Duration,
     step_delay: Duration,
@@ -325,9 +326,10 @@ struct FakeState {
 ///   next mutation; [`FakeProvider::fail_next`], [`FakeProvider::hang_next`],
 ///   [`FakeProvider::delay_next`] and [`FakeProvider::push_progress_script`] are
 ///   convenience wrappers. Scripts are consumed in FIFO order regardless of action.
-/// * **Observation** — [`FakeProvider::calls`] records every call in invocation order;
-///   [`FakeProvider::max_concurrent_mutations`] tracks how many mutations ran at the same
-///   time (useful to assert per-provider serialization).
+/// * **Observation** — [`FakeProvider::calls`] records every call in invocation order and
+///   [`FakeProvider::upgrade_requests`] keeps the full `UpgradeRequest`s (scope, mode,
+///   agreement and dependency flags); [`FakeProvider::max_concurrent_mutations`] tracks how
+///   many mutations ran at the same time (useful to assert per-provider serialization).
 pub struct FakeProvider {
     id: ProviderId,
     state: Mutex<FakeState>,
@@ -360,6 +362,7 @@ impl FakeProvider {
                 packages: Vec::new(),
                 installed: HashMap::new(),
                 calls: Vec::new(),
+                upgrade_requests: Vec::new(),
                 scripts: VecDeque::new(),
                 delay: Duration::ZERO,
                 step_delay: Duration::ZERO,
@@ -620,9 +623,18 @@ impl FakeProvider {
             .collect()
     }
 
-    /// Clears the recorded call log.
+    /// Full `UpgradeRequest`s received by `upgrade()` in invocation order (including
+    /// scope, mode, agreement and dependency fields, which [`FakeCall::Upgrade`] does not
+    /// carry).
+    pub fn upgrade_requests(&self) -> Vec<UpgradeRequest> {
+        self.lock().upgrade_requests.clone()
+    }
+
+    /// Clears the recorded call log (including the recorded upgrade requests).
     pub fn clear_calls(&self) {
-        self.lock().calls.clear();
+        let mut state = self.lock();
+        state.calls.clear();
+        state.upgrade_requests.clear();
     }
 
     /// Number of mutations currently executing.
@@ -650,6 +662,9 @@ impl FakeProvider {
         let (script, delay, step_delay) = {
             let mut state = self.lock();
             state.calls.push(mutation.call(ctx.job_id));
+            if let Mutation::Upgrade(request) = &mutation {
+                state.upgrade_requests.push(request.clone());
+            }
             (state.scripts.pop_front(), state.delay, state.step_delay)
         };
         let action = mutation.action();

@@ -463,15 +463,35 @@ pub(crate) fn timestamp_to_db(ts: &Timestamp) -> String {
     ts.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-/// Constructs the structured request for upgrading one candidate with runtime defaults.
-pub(crate) fn upgrade_request_for(candidate: &wingui_core::UpgradeCandidate) -> UpgradeRequest {
+/// Maps the reported scope of an installed package to the requested upgrade scope.
+///
+/// `User` stays `User`, `Machine` stays `Machine` (so the elevation routing of T4.2 can
+/// send it to the helper) and `Unknown` lets the provider detect the scope (`Any`).
+pub(crate) fn upgrade_scope_for(scope: wingui_core::InstallScopeInfo) -> wingui_core::InstallScope {
+    match scope {
+        wingui_core::InstallScopeInfo::User => wingui_core::InstallScope::User,
+        wingui_core::InstallScopeInfo::Machine => wingui_core::InstallScope::Machine,
+        wingui_core::InstallScopeInfo::Unknown => wingui_core::InstallScope::Any,
+    }
+}
+
+/// Constructs the structured `UpgradeRequest` for one `UpgradeAll` candidate.
+///
+/// The scope comes from the candidate (where the package is installed), while the mode,
+/// package-agreement acceptance and dependency policy come from the current
+/// [`crate::InstallSettings`] snapshot taken by the queue at submit time. The target
+/// version is pinned to the candidate's `available_version`.
+pub(crate) fn upgrade_request_for(
+    candidate: &wingui_core::UpgradeCandidate,
+    settings: &crate::settings::InstallSettings,
+) -> UpgradeRequest {
     UpgradeRequest {
         package: candidate.package.clone(),
         version: Some(candidate.available_version.clone()),
-        scope: wingui_core::InstallScope::Any,
-        mode: wingui_core::InstallMode::Default,
-        accept_package_agreements: false,
-        skip_dependencies: false,
+        scope: upgrade_scope_for(candidate.scope),
+        mode: settings.default_mode,
+        accept_package_agreements: settings.accept_package_agreements,
+        skip_dependencies: settings.skip_dependencies,
     }
 }
 
@@ -598,23 +618,160 @@ mod tests {
     }
 
     #[test]
-    fn upgrade_request_defaults() {
+    fn upgrade_request_uses_candidate_scope_and_install_settings() {
+        use crate::settings::InstallSettings;
+        use wingui_core::InstallScopeInfo;
+
         let provider = ProviderId::new("fake").unwrap();
         let package = PackageRef::new(provider.clone(), "Git.Git");
-        let candidate = wingui_core::UpgradeCandidate {
+        let make_candidate = |scope: InstallScopeInfo| wingui_core::UpgradeCandidate {
             package: package.clone(),
             name: "Git".into(),
             publisher: None,
             installed_version: Version::new("1.0"),
             available_version: Version::new("2.0"),
-            scope: wingui_core::InstallScopeInfo::Unknown,
+            scope,
         };
-        let request = upgrade_request_for(&candidate);
+
+        // Default settings: mode Default, no agreements accepted, dependencies installed;
+        // Unknown scope falls back to `Any`.
+        let defaults = InstallSettings::default();
+        let request = upgrade_request_for(&make_candidate(InstallScopeInfo::Unknown), &defaults);
         assert_eq!(request.package, package);
         assert_eq!(request.version, Some(Version::new("2.0")));
         assert_eq!(request.scope, InstallScope::Any);
         assert_eq!(request.mode, InstallMode::Default);
         assert!(!request.accept_package_agreements);
         assert!(!request.skip_dependencies);
+
+        // Scope is derived from the candidate, not from `default_scope`.
+        let mut settings = InstallSettings {
+            default_scope: InstallScope::Any,
+            default_mode: InstallMode::Silent,
+            accept_package_agreements: true,
+            skip_dependencies: true,
+            ..InstallSettings::default()
+        };
+        for (info, expected) in [
+            (InstallScopeInfo::User, InstallScope::User),
+            (InstallScopeInfo::Machine, InstallScope::Machine),
+            (InstallScopeInfo::Unknown, InstallScope::Any),
+        ] {
+            let request = upgrade_request_for(&make_candidate(info), &settings);
+            assert_eq!(request.scope, expected, "scope for {info:?}");
+            assert_eq!(request.mode, InstallMode::Silent);
+            assert!(request.accept_package_agreements);
+            assert!(request.skip_dependencies);
+            assert_eq!(request.version, Some(Version::new("2.0")));
+        }
+        // `default_scope` from settings must never leak into an upgrade request.
+        settings.default_scope = InstallScope::Machine;
+        let request = upgrade_request_for(&make_candidate(InstallScopeInfo::User), &settings);
+        assert_eq!(request.scope, InstallScope::User);
+        let request = upgrade_request_for(&make_candidate(InstallScopeInfo::Unknown), &settings);
+        assert_eq!(request.scope, InstallScope::Any);
+    }
+
+    #[test]
+    fn job_error_maps_actionable_provider_errors_with_details() {
+        use wingui_core::AgreementKind;
+
+        let package = PackageRef::new(ProviderId::new("winget").unwrap(), "Git.Git");
+        let cases: Vec<(ProviderError, &str, bool)> = vec![
+            (
+                ProviderError::RequiresElevation {
+                    package: Some(package.clone()),
+                },
+                "requires_elevation",
+                false,
+            ),
+            (
+                ProviderError::AgreementsRequired {
+                    kind: AgreementKind::Package,
+                    package: Some(package.clone()),
+                    source_id: None,
+                },
+                "agreements_required",
+                false,
+            ),
+            (
+                ProviderError::BlockedByPolicy {
+                    details: Some("policy: machine installer disabled".into()),
+                },
+                "blocked_by_policy",
+                false,
+            ),
+            (
+                ProviderError::NoApplicableUpgrade {
+                    package: package.clone(),
+                    details: Some("NoApplicableUpgrade".into()),
+                },
+                "no_applicable_upgrade",
+                false,
+            ),
+            (
+                ProviderError::InstallerFailed {
+                    hresult: Some(-2147024891),
+                    exit_code: Some(1603),
+                    message: "fatal".into(),
+                },
+                "installer_failed",
+                false,
+            ),
+        ];
+        for (error, code, retryable) in &cases {
+            let job_error = JobError::from_provider(error);
+            assert_eq!(job_error.code, *code);
+            assert_eq!(job_error.retryable, *retryable, "retryable for {code}");
+            assert!(!job_error.message.is_empty());
+            let details = job_error
+                .details
+                .as_ref()
+                .unwrap_or_else(|| panic!("details for {code}"));
+            assert!(
+                !details[code].is_null(),
+                "details keyed by variant for {code}"
+            );
+        }
+
+        // Details survive JSON round-trip through the history store and preserve the data
+        // the UI needs for the admin-retry / open-log actions.
+        let elevation = JobError::from_provider(&ProviderError::RequiresElevation {
+            package: Some(package.clone()),
+        });
+        let json = serde_json::to_value(&elevation).unwrap();
+        assert_eq!(
+            json["details"]["requires_elevation"]["package"]["provider"],
+            "winget"
+        );
+        assert_eq!(
+            json["details"]["requires_elevation"]["package"]["id"],
+            "Git.Git"
+        );
+        assert!(!json["retryable"].as_bool().unwrap());
+
+        let agreements = JobError::from_provider(&ProviderError::AgreementsRequired {
+            kind: AgreementKind::Source,
+            package: None,
+            source_id: Some("msstore".into()),
+        });
+        assert_eq!(
+            agreements.details.as_ref().unwrap()["agreements_required"]["kind"],
+            "source"
+        );
+        assert_eq!(
+            agreements.details.as_ref().unwrap()["agreements_required"]["source_id"],
+            "msstore"
+        );
+
+        let installer = JobError::from_provider(&ProviderError::InstallerFailed {
+            hresult: Some(-2147024891),
+            exit_code: Some(1603),
+            message: "fatal".into(),
+        });
+        let details = installer.details.as_ref().unwrap();
+        assert_eq!(details["installer_failed"]["hresult"], -2147024891i64);
+        assert_eq!(details["installer_failed"]["exit_code"], 1603);
+        assert_eq!(details["installer_failed"]["message"], "fatal");
     }
 }

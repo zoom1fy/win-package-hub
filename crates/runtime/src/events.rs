@@ -33,7 +33,23 @@ pub enum DataScope {
     Sources,
     /// Provider registry/statuses.
     Providers,
-    /// Job history.
+    /// Job history changed: the UI should re-fetch `list_history`.
+    ///
+    /// Emitted by the runtime whenever persisted history rows are created or changed:
+    ///
+    /// * once per submitted job (after the row is inserted, right after the queued
+    ///   `JobUpdated`) and once per `UpgradeAll` batch (both after insert and *after*
+    ///   the queued/batch events);
+    /// * once after a job (or a group of queued jobs of a cancelled batch) reaches a
+    ///   terminal state, **after** the SQLite write succeeded — so a `list_history` call
+    ///   triggered by this event always sees the persisted final row;
+    /// * after `shutdown` persisted active jobs as `Interrupted(AppExit)`;
+    /// * from `AppService::start` when crash recovery rewrote unfinished rows to
+    ///   `Interrupted(AppRestart)`.
+    ///
+    /// It is never emitted for rejected submissions, failed persistence, provider errors
+    /// while refreshing lists, or `ResyncRequired`. The runtime itself does not re-query
+    /// history in response, so UI invalidation cannot recurse.
     History,
 }
 
