@@ -1,9 +1,9 @@
 //! Wire DTOs exchanged over the helper named pipe.
 //!
 //! All types are plain serde data transfer objects built from primitive
-//! types, `Uuid` and `serde_json::Value`. The future mapping from and to
-//! `wingui-core` domain types lives in the runtime adapter (T4.1/T4.2), not
-//! here.
+//! types, `Uuid` and `serde_json::Value`. The mapping from and to
+//! `wingui-core` domain types lives in `apps/elevated-helper/src/convert.rs`
+//! (helper side) and in the runtime adapter (T4.2), not here.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -48,7 +48,8 @@ pub struct OpSpec {
     pub version: Option<String>,
     pub scope: Scope,
     pub mode: InstallMode,
-    /// Custom install location. Only meaningful for `Install`/`Upgrade`.
+    /// Custom install location. Accepted only for `Install`; `Uninstall` and
+    /// `Upgrade` requests carrying it are rejected as `invalid_request`.
     #[serde(default)]
     pub install_location: Option<String>,
     /// The user accepted package agreements (licenses, etc.).
@@ -190,13 +191,17 @@ pub enum ServerMsg {
         seq: u64,
         lines: Vec<String>,
     },
-    /// Terminal successful outcome of a job.
+    /// Terminal successful outcome of a job (sent after all `Progress` and
+    /// `LogChunk` frames). A failed job, including cancellation, ends with
+    /// `Error { job_id: Some(job_id), error }` instead of `Finished`.
     Finished { job_id: Uuid, outcome: OpOutcome },
     /// Reply to `Ping`.
     Pong,
     /// Error reply. `job_id` is `Some` when the error belongs to a specific
-    /// job (including `not_implemented` for mutation requests in the spike)
-    /// and `None` for connection-level failures such as a bad handshake.
+    /// job (a job that never started, such as `invalid_request`/`busy`, or a
+    /// job's terminal failure such as `cancelled`/`installer_failed`) and
+    /// `None` for connection-level failures such as a bad handshake or
+    /// `client_rejected`.
     Error {
         #[serde(default)]
         job_id: Option<Uuid>,
