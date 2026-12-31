@@ -6,9 +6,15 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{collect_until, fake_id, install, wait_job_terminal, TestApp, TIMEOUT};
+use common::{
+    collect_until, drain_events, fake_id, install, upgrade_all, upgrade_all_targets,
+    wait_job_state, wait_job_terminal, TestApp, TIMEOUT,
+};
 use wingui_core::ProviderError;
-use wingui_runtime::{AppEvent, AppService, DataScope, JobState, Settings, Theme};
+use wingui_runtime::{
+    AppError, AppEvent, AppService, DataScope, HistoryQuery, JobState, JobStateFilter, Settings,
+    Theme,
+};
 use wingui_testkit::{tempdir, wait_until, FakeCall, FakeProvider};
 
 #[tokio::test(flavor = "multi_thread")]
@@ -362,4 +368,420 @@ async fn events_survive_without_subscribers() {
     assert_eq!(envelope.seq, seq_before + 1);
     assert_eq!(envelope.seq, service.snapshot().seq);
     service.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn history_data_changed_fires_on_submit_and_terminal_transition() {
+    let app = TestApp::start_demo().await;
+    assert!(
+        wait_until(TIMEOUT, || async {
+            app.service.snapshot().providers[0].status.is_ready()
+        })
+        .await
+    );
+    let mut rx = app.service.subscribe();
+
+    app.fake.hang_next();
+    let job = app.service.submit(install("7zip.7zip")).await.unwrap().job;
+
+    // Submission: the queued JobUpdated comes first, then exactly one DataChanged(History).
+    let events = collect_until(&mut rx, TIMEOUT, |event| {
+        matches!(
+            event,
+            AppEvent::DataChanged {
+                scope: DataScope::History
+            }
+        )
+    })
+    .await;
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert!(matches!(
+        &events[0].event,
+        AppEvent::JobUpdated(snapshot) if snapshot.id == job.id && snapshot.state == JobState::Queued
+    ));
+    assert_eq!(
+        events[1].event,
+        AppEvent::DataChanged {
+            scope: DataScope::History
+        }
+    );
+    // The row is already persisted when the event is delivered.
+    let history = app
+        .service
+        .list_history(HistoryQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(history.total, 1);
+    assert_eq!(history.items[0].id, job.id);
+    assert_eq!(history.items[0].state, JobState::Queued);
+
+    // Starting the job does not rewrite the history row, so no history event is emitted.
+    wait_job_state(&app.service, job.id, JobState::Running).await;
+    let running_events = drain_events(&mut rx);
+    assert!(
+        running_events.iter().all(|envelope| !matches!(
+            envelope.event,
+            AppEvent::DataChanged {
+                scope: DataScope::History
+            }
+        )),
+        "history must not be announced on Running: {running_events:?}"
+    );
+
+    // Terminal transition: JobUpdated(Cancelled) precedes DataChanged(History), and the
+    // row is already Cancelled in SQLite when the history event arrives.
+    let cancelling = app.service.cancel_job(job.id).await.unwrap();
+    assert_eq!(cancelling.state, JobState::Cancelling);
+    let terminal = wait_job_terminal(&app.service, job.id).await;
+    assert_eq!(terminal.state, JobState::Cancelled);
+    let events = collect_until(&mut rx, TIMEOUT, |event| {
+        matches!(
+            event,
+            AppEvent::DataChanged {
+                scope: DataScope::History
+            }
+        )
+    })
+    .await;
+    let history_pos = events
+        .iter()
+        .position(|envelope| {
+            matches!(
+                envelope.event,
+                AppEvent::DataChanged {
+                    scope: DataScope::History
+                }
+            )
+        })
+        .unwrap();
+    let terminal_pos = events
+        .iter()
+        .position(|envelope| {
+            matches!(
+                &envelope.event,
+                AppEvent::JobUpdated(snapshot)
+                    if snapshot.id == job.id && snapshot.state == JobState::Cancelled
+            )
+        })
+        .unwrap();
+    assert!(
+        terminal_pos < history_pos,
+        "terminal JobUpdated must precede DataChanged(History): {events:?}"
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|envelope| matches!(
+                envelope.event,
+                AppEvent::DataChanged {
+                    scope: DataScope::History
+                }
+            ))
+            .count(),
+        1
+    );
+    let history = app
+        .service
+        .list_history(HistoryQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(history.items[0].state, JobState::Cancelled);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn history_data_changed_fires_for_failed_jobs_after_terminal_row_is_persisted() {
+    let app = TestApp::start_demo().await;
+    assert!(
+        wait_until(TIMEOUT, || async {
+            app.service.snapshot().providers[0].status.is_ready()
+        })
+        .await
+    );
+    let mut rx = app.service.subscribe();
+
+    app.fake.fail_next(ProviderError::timeout("install"));
+    let job = app.service.submit(install("7zip.7zip")).await.unwrap().job;
+    // Submit event pair.
+    let events = collect_until(&mut rx, TIMEOUT, |event| {
+        matches!(
+            event,
+            AppEvent::DataChanged {
+                scope: DataScope::History
+            }
+        )
+    })
+    .await;
+    assert_eq!(events.len(), 2, "{events:?}");
+
+    let failed = wait_job_terminal(&app.service, job.id).await;
+    assert_eq!(failed.state, JobState::Failed);
+    let events = collect_until(&mut rx, TIMEOUT, |event| {
+        matches!(
+            event,
+            AppEvent::DataChanged {
+                scope: DataScope::History
+            }
+        )
+    })
+    .await;
+    assert!(events.iter().any(|envelope| matches!(
+        &envelope.event,
+        AppEvent::JobUpdated(snapshot) if snapshot.id == job.id && snapshot.state == JobState::Failed
+    )));
+    assert_eq!(
+        events.last().unwrap().event,
+        AppEvent::DataChanged {
+            scope: DataScope::History
+        }
+    );
+    let page = app
+        .service
+        .list_history(HistoryQuery {
+            state: Some(JobStateFilter::Failed),
+            ..HistoryQuery::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].id, job.id);
+    assert_eq!(page.items[0].error.as_ref().unwrap().code, "timeout");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn history_data_changed_is_emitted_once_per_batch_operation() {
+    let app = TestApp::start_demo().await;
+    app.fake.mark_installed("7zip.7zip", "24.08");
+    assert!(
+        wait_until(TIMEOUT, || async {
+            app.service.snapshot().providers[0].status.is_ready()
+        })
+        .await
+    );
+    let mut rx = app.service.subscribe();
+    app.fake.hang_next(); // the first batch job hangs until cancelled
+
+    let result = app.service.submit(upgrade_all()).await.unwrap();
+    let batch = result.batch.unwrap();
+    assert_eq!(batch.total, 3);
+
+    // Submission: three JobUpdated + one BatchUpdated, then exactly one History event.
+    let events = collect_until(&mut rx, TIMEOUT, |event| {
+        matches!(
+            event,
+            AppEvent::DataChanged {
+                scope: DataScope::History
+            }
+        )
+    })
+    .await;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|envelope| matches!(
+                envelope.event,
+                AppEvent::DataChanged {
+                    scope: DataScope::History
+                }
+            ))
+            .count(),
+        1
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|envelope| matches!(
+                &envelope.event,
+                AppEvent::JobUpdated(snapshot) if snapshot.batch_id == Some(batch.id)
+            ))
+            .count(),
+        3
+    );
+    assert!(events.iter().any(|envelope| matches!(
+        &envelope.event,
+        AppEvent::BatchUpdated(snapshot) if snapshot.id == batch.id
+    )));
+    assert!(matches!(
+        events.last().unwrap().event,
+        AppEvent::DataChanged {
+            scope: DataScope::History
+        }
+    ));
+    let page = app
+        .service
+        .list_history(HistoryQuery {
+            batch_id: Some(batch.id),
+            ..HistoryQuery::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        page.total, 3,
+        "all batch rows are persisted before the event"
+    );
+
+    // No further history events while the first job hangs.
+    wait_job_state(&app.service, batch.job_ids[0], JobState::Running).await;
+    drain_events(&mut rx);
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    let quiet = drain_events(&mut rx);
+    assert!(
+        quiet.iter().all(|envelope| !matches!(
+            envelope.event,
+            AppEvent::DataChanged {
+                scope: DataScope::History
+            }
+        )),
+        "unexpected history events while the batch is stuck: {quiet:?}"
+    );
+
+    // Cancelling the batch persists the two queued jobs in one update and the running
+    // job when its provider stops: two history events in total, no more.
+    app.service.cancel_batch(batch.id).await.unwrap();
+    let terminal = wait_job_terminal(&app.service, batch.job_ids[0]).await;
+    assert_eq!(terminal.state, JobState::Cancelled);
+    let mut history_events = 0usize;
+    let events = collect_until(&mut rx, TIMEOUT, |event| {
+        if matches!(
+            event,
+            AppEvent::DataChanged {
+                scope: DataScope::History
+            }
+        ) {
+            history_events += 1;
+        }
+        history_events >= 2
+    })
+    .await;
+    assert_eq!(history_events, 2, "{events:?}");
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    let extra = drain_events(&mut rx);
+    assert!(
+        extra.iter().all(|envelope| !matches!(
+            envelope.event,
+            AppEvent::DataChanged {
+                scope: DataScope::History
+            }
+        )),
+        "unexpected extra history events: {extra:?}"
+    );
+    let page = app
+        .service
+        .list_history(HistoryQuery {
+            batch_id: Some(batch.id),
+            state: Some(JobStateFilter::Cancelled),
+            ..HistoryQuery::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(page.total, 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn upgrade_all_refreshes_lists_once_for_the_whole_batch() {
+    let app = TestApp::start_demo().await;
+    app.fake.mark_installed("7zip.7zip", "24.08");
+    assert!(
+        wait_until(TIMEOUT, || async {
+            app.service.snapshot().providers[0].status.is_ready()
+        })
+        .await
+    );
+    let mut rx = app.service.subscribe();
+
+    let result = app.service.submit(upgrade_all()).await.unwrap();
+    let batch = result.batch.unwrap();
+    assert_eq!(batch.total, 3);
+    app.service.wait_idle().await;
+
+    let events = collect_until(&mut rx, TIMEOUT, |event| {
+        matches!(
+            event,
+            AppEvent::DataChanged {
+                scope: DataScope::Upgrades
+            }
+        )
+    })
+    .await;
+    // Wait past the debounce window to make sure no second refresh follows.
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let mut all = events;
+    all.extend(drain_events(&mut rx));
+
+    let count = |scope: DataScope| {
+        all.iter()
+            .filter(|envelope| envelope.event == AppEvent::DataChanged { scope })
+            .count()
+    };
+    assert_eq!(count(DataScope::Installed), 1, "{all:?}");
+    assert_eq!(count(DataScope::Upgrades), 1, "{all:?}");
+    assert_eq!(
+        count(DataScope::History),
+        4,
+        "one event on batch submit plus one per terminal job"
+    );
+
+    let installed = app.service.installed(false).await.unwrap();
+    let ids: Vec<&str> = installed
+        .iter()
+        .map(|package| package.package.id.as_str())
+        .collect();
+    for id in ["Git.Git", "Mozilla.Firefox", "7zip.7zip"] {
+        assert!(
+            ids.contains(&id),
+            "{id} missing from cached installed list: {ids:?}"
+        );
+    }
+    assert!(app.service.upgrades(false).await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_history_data_changed_for_rejected_submits_or_resync_required() {
+    let app = TestApp::start_demo().await;
+    assert!(
+        wait_until(TIMEOUT, || async {
+            app.service.snapshot().providers[0].status.is_ready()
+        })
+        .await
+    );
+    let mut rx = app.service.subscribe();
+
+    // Rejected submissions persist nothing and emit nothing.
+    let err = app
+        .service
+        .submit(upgrade_all_targets(&["Microsoft.VisualStudioCode"]))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::NoUpgrades(_)), "{err:?}");
+    let err = app
+        .service
+        .submit(install("bad id with spaces"))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::InvalidRequest(_)), "{err:?}");
+
+    // ResyncRequired is not accompanied by a history event and the runtime does not
+    // re-query anything in response.
+    let seq_before = app.service.snapshot().seq;
+    app.service.resync_required();
+    let envelope = common::next_event(&mut rx, TIMEOUT, |event| {
+        matches!(event, AppEvent::ResyncRequired)
+    })
+    .await;
+    assert_eq!(envelope.event, AppEvent::ResyncRequired);
+    assert_eq!(envelope.seq, seq_before + 1);
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let events = drain_events(&mut rx);
+    assert!(
+        events.is_empty(),
+        "no events expected after rejected submits and ResyncRequired: {events:?}"
+    );
+    assert_eq!(app.service.snapshot().seq, envelope.seq);
+    assert_eq!(
+        app.service
+            .list_history(HistoryQuery::default())
+            .await
+            .unwrap()
+            .total,
+        0
+    );
 }

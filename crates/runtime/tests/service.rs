@@ -14,8 +14,8 @@ use wingui_core::{
     JobId, PackageProvider, PackageRef, ProviderError, ProviderId, SearchQuery, Version,
 };
 use wingui_runtime::{
-    AppError, AppEvent, AppService, ExecutionLane, HistoryQuery, HistoryStore, InterruptReason,
-    JobAction, JobState, JobStateFilter, Settings, Theme,
+    AppError, AppEvent, AppService, DataScope, ExecutionLane, HistoryQuery, HistoryStore,
+    InterruptReason, JobAction, JobState, JobStateFilter, Settings, Theme,
 };
 use wingui_testkit::{tempdir, wait_until, FakeProvider};
 
@@ -261,7 +261,18 @@ async fn shutdown_marks_active_jobs_interrupted_and_stops_workers() {
         );
     }
 
-    // Persisted in history as Interrupted.
+    // Persisted in history as Interrupted; the history change is announced only after the
+    // database write, i.e. after the terminal JobUpdated snapshots.
+    let history_event = next_event(&mut rx, TIMEOUT, |event| {
+        matches!(
+            event,
+            AppEvent::DataChanged {
+                scope: DataScope::History
+            }
+        )
+    })
+    .await;
+    assert!(history_event.seq > events.last().unwrap().seq);
     let page = app
         .service
         .list_history(HistoryQuery {
@@ -279,6 +290,15 @@ async fn shutdown_marks_active_jobs_interrupted_and_stops_workers() {
     // Only the first (hanging) job reached the provider; the queued one never ran.
     assert_eq!(app.fake.mutation_calls().len(), 1);
     assert_eq!(app.fake.installed_version("7zip.7zip"), None);
+    let running_log = app.service.get_job_log(first.id, None).await.unwrap();
+    assert!(running_log.contains("job started"), "{running_log}");
+    assert!(!running_log.contains("job succeeded"), "{running_log}");
+    assert!(!running_log.contains("job failed"), "{running_log}");
+    let queued_log = app.service.get_job_log(second.id, None).await.unwrap();
+    assert!(
+        queued_log.is_empty(),
+        "a queued job that never ran has no log: {queued_log:?}"
+    );
 
     // Mutations are rejected after shutdown; reads still work.
     let error = app.service.submit(install("Git.Git")).await.unwrap_err();
@@ -348,14 +368,25 @@ async fn restart_marks_unfinished_history_rows_as_interrupted_app_restart() {
     assert!(service.list_jobs().is_empty());
 
     // Recovery does not emit JobUpdated events (there was nothing active in memory), but
-    // the background health check still publishes the provider status.
+    // the rewritten history rows are announced with DataChanged(History) before the
+    // background health check publishes the provider status.
+    let history_changed = next_event(&mut rx, TIMEOUT, |event| {
+        matches!(
+            event,
+            AppEvent::DataChanged {
+                scope: DataScope::History
+            }
+        )
+    })
+    .await;
+    assert_eq!(history_changed.seq, 1);
     let envelope = next_event(
         &mut rx,
         TIMEOUT,
         |event| matches!(event, AppEvent::ProviderStatusChanged(status) if status.is_ready()),
     )
     .await;
-    assert_eq!(envelope.seq, 1);
+    assert_eq!(envelope.seq, 2);
 
     // The failed job without error data cannot be retried either.
     let retry = service
@@ -647,4 +678,35 @@ async fn wait_idle_returns_immediately_when_idle_and_after_jobs_finish() {
         app.service.get_batch(wingui_core::BatchId::new_v7()),
         Err(AppError::BatchNotFound(_))
     ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_during_slow_upgrade_all_submit_creates_no_jobs_or_history_rows() {
+    let app = TestApp::start_demo().await;
+    // `submit(UpgradeAll)` awaits a fresh provider.upgrades() list before creating rows.
+    app.fake.set_read_delay(Duration::from_millis(250));
+    let service = app.service.clone();
+    let submit = tokio::spawn(async move { service.submit(common::upgrade_all()).await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    tokio::time::timeout(TIMEOUT, app.service.shutdown())
+        .await
+        .expect("shutdown must not wait for an in-flight UpgradeAll submission");
+
+    let result = tokio::time::timeout(TIMEOUT, submit)
+        .await
+        .expect("the in-flight submit task must finish")
+        .expect("submit task must not panic");
+    assert!(matches!(result, Err(AppError::Shutdown)), "{result:?}");
+    assert!(app.service.list_jobs().is_empty());
+    assert!(app.service.list_batches().is_empty());
+    assert_eq!(
+        app.service
+            .list_history(HistoryQuery::default())
+            .await
+            .unwrap()
+            .total,
+        0
+    );
+    assert!(app.fake.mutation_calls().is_empty());
 }

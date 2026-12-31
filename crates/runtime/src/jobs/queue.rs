@@ -29,6 +29,26 @@
 //! aborts the whole submission with [`AppError::Conflict`], and if every candidate is
 //! already covered the existing job/batch is returned with `deduplicated = true`.
 //!
+//! # `UpgradeAll` settings
+//!
+//! Every `UpgradeAll` submission (with or without `targets`) reads the current
+//! [`InstallSettings`] once and builds one `UpgradeRequest` per candidate: `mode`,
+//! `accept_package_agreements` and `skip_dependencies` come from the settings snapshot,
+//! `scope` comes from the candidate's reported install scope (`User → User`,
+//! `Machine → Machine`, `Unknown → Any`) and `version` is pinned to the candidate's
+//! `available_version`. Settings are never cached by the queue, so a settings update
+//! applies to the next batch.
+//!
+//! # History notifications
+//!
+//! [`DataScope::History`] is emitted whenever persisted job history rows are created or
+//! changed: once per submitted job / once per `UpgradeAll` batch after the rows are
+//! inserted, once after each terminal transition (finished, cancelled while queued,
+//! interrupted by shutdown) after the database write succeeded, and by
+//! `AppService::start` when recovery rewrites unfinished rows. Events are never emitted
+//! for rejected submissions, failed persistence or `ResyncRequired`; the runtime does not
+//! refetch anything itself in response (the UI simply invalidates its history query).
+//!
 //! # Progress coalescing
 //!
 //! Providers send raw [`ProgressEvent`]s into a bounded channel. A per-job consumer task
@@ -59,11 +79,12 @@ use wingui_core::{
 };
 
 use crate::error::AppError;
-use crate::events::{AppEvent, EventBus};
+use crate::events::{AppEvent, DataScope, EventBus};
 use crate::history::HistoryStore;
 use crate::logs::LogStore;
 use crate::query::QueryService;
 use crate::registry::ProviderRegistry;
+use crate::settings::{InstallSettings, SettingsStore};
 
 use super::request::{JobRequest, SubmitRequest, SubmitResult};
 pub(crate) use super::types::upgrade_request_for;
@@ -194,6 +215,9 @@ pub struct JobQueue {
     history: Arc<HistoryStore>,
     logs: Arc<LogStore>,
     query: Arc<QueryService>,
+    /// Settings store read at `UpgradeAll` submit time. `None` (queues built directly
+    /// through [`JobQueue::new`]) falls back to [`InstallSettings::default`].
+    settings: Option<Arc<SettingsStore>>,
     config: QueueConfig,
     state: Mutex<QueueState>,
     submit_lock: tokio::sync::Mutex<()>,
@@ -202,6 +226,10 @@ pub struct JobQueue {
 
 impl JobQueue {
     /// Creates an empty queue. No tasks are spawned until the first submission.
+    ///
+    /// The queue starts without a settings store (`UpgradeAll` uses
+    /// [`InstallSettings::default`]); [`AppService`](crate::AppService) attaches its
+    /// store through [`JobQueue::with_settings`].
     pub fn new(
         registry: Arc<ProviderRegistry>,
         bus: Arc<EventBus>,
@@ -216,11 +244,29 @@ impl JobQueue {
             history,
             logs,
             query,
+            settings: None,
             config,
             state: Mutex::new(QueueState::default()),
             submit_lock: tokio::sync::Mutex::new(()),
             idle: Notify::new(),
         }
+    }
+
+    /// Attaches the settings store used to build `UpgradeAll` job requests.
+    ///
+    /// Settings are read on every `UpgradeAll` submission (never cached), so updates
+    /// made through [`SettingsStore::update`] apply to the next batch.
+    pub fn with_settings(mut self, settings: Arc<SettingsStore>) -> Self {
+        self.settings = Some(settings);
+        self
+    }
+
+    /// Current install settings snapshot used for `UpgradeAll` requests.
+    fn install_settings(&self) -> InstallSettings {
+        self.settings
+            .as_ref()
+            .map(|store| store.get().install)
+            .unwrap_or_default()
     }
 
     fn lock_state(&self) -> MutexGuard<'_, QueueState> {
@@ -519,7 +565,9 @@ impl JobQueue {
             let to_save = records;
             match tokio::task::spawn_blocking(move || history.update_jobs_finished(&to_save)).await
             {
-                Ok(Ok(())) => {}
+                Ok(Ok(())) => {
+                    self.bus.emit(history_changed());
+                }
                 Ok(Err(error)) => {
                     tracing::error!(error = %error, "failed to persist interrupted jobs");
                 }
@@ -595,7 +643,11 @@ impl JobQueue {
             state.order.push_back(job_id);
             let tx = self.ensure_worker_locked(&mut state, &provider_id)?;
             // Emit before handing the id to the worker: queued always precedes running.
-            self.emit_all(vec![AppEvent::JobUpdated(record.snapshot.clone())]);
+            // The row is already persisted, so `DataChanged(History)` follows it.
+            self.emit_all(vec![
+                AppEvent::JobUpdated(record.snapshot.clone()),
+                history_changed(),
+            ]);
             let _ = tx.send(job_id);
             record.snapshot.clone()
         };
@@ -638,6 +690,10 @@ impl JobQueue {
 
         let now = Utc::now();
         let batch_id = BatchId::new_v7();
+        // Read the install settings once per submission so every job of this batch sees
+        // the same snapshot: mode, agreements and dependency policy come from the current
+        // settings; scope comes from each candidate (see `upgrade_request_for`).
+        let install_settings = self.install_settings();
         // Decide which candidates become new jobs (dedupe/conflict against active jobs).
         let (new_requests, dedup_first) = {
             let state = self.lock_state();
@@ -647,7 +703,7 @@ impl JobQueue {
             let mut requests = Vec::new();
             let mut first_dedup: Option<JobSnapshot> = None;
             for candidate in &selected {
-                let request = upgrade_request_for(candidate);
+                let request = upgrade_request_for(candidate, &install_settings);
                 request.validate()?;
                 let job_request = JobRequest::Upgrade(request);
                 match check_active(&state, &job_request) {
@@ -738,6 +794,9 @@ impl JobQueue {
             );
             state.batch_order.push(batch_id);
             outbox.push(AppEvent::BatchUpdated(batch.clone()));
+            // One history notification for the whole batch (all rows were persisted
+            // atomically by `persist_insert` before this block).
+            outbox.push(history_changed());
 
             let tx = self.ensure_worker_locked(&mut state, &provider_id)?;
             // All queued job events and the batch event precede handing ids to the worker.
@@ -799,12 +858,18 @@ impl JobQueue {
     }
 
     /// Persists terminal records; returns `true` when the active queue is now empty.
+    ///
+    /// Emits [`DataScope::History`] only after the database write succeeded, so a UI that
+    /// refetches history in response always observes the persisted terminal state. Failed
+    /// writes emit nothing.
     async fn persist_terminal(&self, records: Vec<JobRecord>) -> bool {
         if !records.is_empty() {
             let history = Arc::clone(&self.history);
             match tokio::task::spawn_blocking(move || history.update_jobs_finished(&records)).await
             {
-                Ok(Ok(())) => {}
+                Ok(Ok(())) => {
+                    self.bus.emit(history_changed());
+                }
                 Ok(Err(error)) => {
                     tracing::error!(error = %error, "failed to persist job history");
                 }
@@ -1112,6 +1177,13 @@ async fn progress_consumer(
                 }
             }
         }
+    }
+}
+
+/// Event published whenever persisted job history rows are created or updated.
+fn history_changed() -> AppEvent {
+    AppEvent::DataChanged {
+        scope: DataScope::History,
     }
 }
 

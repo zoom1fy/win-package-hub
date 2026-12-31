@@ -6,10 +6,12 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    drain_events, fake_id, uninstall, upgrade, upgrade_all, upgrade_all_targets, wait_job_state,
-    wait_job_terminal, TestApp,
+    drain_events, fake_id, package, uninstall, upgrade, upgrade_all, upgrade_all_targets,
+    wait_job_state, wait_job_terminal, TestApp, TIMEOUT,
 };
-use wingui_core::{BatchId, PackageRef, ProviderError, ProviderId, Version};
+use wingui_core::{
+    BatchId, InstallMode, InstallScope, PackageRef, ProviderError, ProviderId, Version,
+};
 use wingui_runtime::{
     AppError, AppEvent, BatchKind, BatchSnapshot, BatchState, EventEnvelope, HistoryQuery,
     JobAction, JobState, SubmitRequest,
@@ -454,4 +456,184 @@ async fn upgrade_all_dedupes_already_active_upgrades_and_rejects_conflicts() {
     app.service.cancel_job(blocking.id).await.unwrap();
     let cancelled = wait_job_terminal(&app.service, blocking.id).await;
     assert_eq!(cancelled.state, JobState::Cancelled);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn upgrade_all_uses_candidate_scope_and_current_install_settings() {
+    let app = TestApp::start_demo().await;
+    // Demo state: Git is installed per-user (User), Firefox machine-wide (Machine);
+    // 7zip is marked installed without a known scope (Unknown).
+    app.fake.mark_installed("7zip.7zip", "24.08");
+
+    // Default settings: mode Default, agreements not accepted, dependencies installed;
+    // the scope always comes from the candidate.
+    let result = app
+        .service
+        .submit(upgrade_all_targets(&["Git.Git"]))
+        .await
+        .unwrap();
+    let batch = result.batch.unwrap();
+    let done = wait_job_terminal(&app.service, batch.job_ids[0]).await;
+    assert_eq!(done.state, JobState::Succeeded);
+
+    let requests = app.fake.upgrade_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].package, package("Git.Git"));
+    assert_eq!(requests[0].version, Some(Version::new("2.47.1")));
+    assert_eq!(requests[0].scope, InstallScope::User);
+    assert_eq!(requests[0].mode, InstallMode::Default);
+    assert!(!requests[0].accept_package_agreements);
+    assert!(!requests[0].skip_dependencies);
+
+    // Settings updated after the queue was built apply to the next batch. `default_scope`
+    // in settings must not override the candidate scope.
+    let mut settings = app.service.get_settings();
+    settings.install.default_scope = InstallScope::Machine;
+    settings.install.default_mode = InstallMode::Silent;
+    settings.install.accept_package_agreements = true;
+    settings.install.skip_dependencies = true;
+    app.service.update_settings(settings).unwrap();
+
+    let result = app.service.submit(upgrade_all()).await.unwrap();
+    let batch = result.batch.unwrap();
+    assert_eq!(
+        batch.total, 2,
+        "Firefox (Machine) and 7zip (Unknown) remain"
+    );
+    for job_id in &batch.job_ids {
+        let done = wait_job_terminal(&app.service, *job_id).await;
+        assert_eq!(done.state, JobState::Succeeded);
+    }
+
+    let requests = app.fake.upgrade_requests();
+    assert_eq!(requests.len(), 3);
+    let firefox = requests
+        .iter()
+        .find(|request| request.package.id == "Mozilla.Firefox")
+        .expect("Firefox upgrade request");
+    assert_eq!(firefox.scope, InstallScope::Machine);
+    assert_eq!(firefox.version, Some(Version::new("134.0")));
+    let sevenzip = requests
+        .iter()
+        .find(|request| request.package.id == "7zip.7zip")
+        .expect("7zip upgrade request");
+    assert_eq!(
+        sevenzip.scope,
+        InstallScope::Any,
+        "Unknown scope falls back to Any"
+    );
+    assert_eq!(sevenzip.version, Some(Version::new("24.09")));
+    for request in &requests[1..] {
+        assert_eq!(request.mode, InstallMode::Silent);
+        assert!(request.accept_package_agreements);
+        assert!(request.skip_dependencies);
+    }
+
+    // Settings are read again on the next submit, including for `UpgradeAll` with targets.
+    let mut settings = app.service.get_settings();
+    settings.install.default_mode = InstallMode::Interactive;
+    settings.install.accept_package_agreements = false;
+    settings.install.skip_dependencies = false;
+    app.service.update_settings(settings).unwrap();
+    app.fake.mark_installed("Git.Git", "2.46.0");
+    let result = app
+        .service
+        .submit(upgrade_all_targets(&["Git.Git"]))
+        .await
+        .unwrap();
+    let done = wait_job_terminal(&app.service, result.batch.unwrap().job_ids[0]).await;
+    assert_eq!(done.state, JobState::Succeeded);
+    let requests = app.fake.upgrade_requests();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(requests[3].package, package("Git.Git"));
+    assert_eq!(requests[3].scope, InstallScope::User);
+    assert_eq!(requests[3].mode, InstallMode::Interactive);
+    assert!(!requests[3].accept_package_agreements);
+    assert!(!requests[3].skip_dependencies);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_one_job_of_a_batch_does_not_hang_and_updates_batch_state() {
+    let app = TestApp::start_demo().await;
+    app.fake.set_delay(Duration::from_millis(80));
+    let result = app.service.submit(upgrade_all()).await.unwrap();
+    let batch = result.batch.unwrap();
+    assert_eq!(batch.total, 2);
+
+    // Cancel the queued second job while the first one is running.
+    wait_job_state(&app.service, batch.job_ids[0], JobState::Running).await;
+    let cancelled = app.service.cancel_job(batch.job_ids[1]).await.unwrap();
+    assert_eq!(cancelled.state, JobState::Cancelled);
+    let mid = app.service.get_batch(batch.id).unwrap();
+    assert_eq!(mid.state, BatchState::Running);
+    assert_eq!(mid.cancelled, 1);
+    assert_eq!(mid.done, 1);
+
+    let first = tokio::time::timeout(TIMEOUT, wait_job_terminal(&app.service, batch.job_ids[0]))
+        .await
+        .expect("the batch must not hang after cancelling a single job");
+    assert_eq!(first.state, JobState::Succeeded);
+
+    let final_batch = app.service.get_batch(batch.id).unwrap();
+    assert_eq!(
+        final_batch.state,
+        BatchState::Cancelled,
+        "one job cancelled and none failed"
+    );
+    assert_eq!(final_batch.total, 2);
+    assert_eq!(final_batch.done, 2);
+    assert_eq!(final_batch.succeeded, 1);
+    assert_eq!(final_batch.cancelled, 1);
+    assert_eq!(final_batch.failed, 0);
+    assert!(final_batch.finished_at.is_some());
+
+    // Only the first job reached the provider; the cancelled queued job never started.
+    assert_eq!(app.fake.mutation_calls().len(), 1);
+    assert_eq!(
+        app.fake.installed_version("Git.Git"),
+        Some(Version::new("2.47.1"))
+    );
+    assert_eq!(
+        app.fake.installed_version("Mozilla.Firefox"),
+        Some(Version::new("133.0"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_the_running_batch_job_lets_the_next_job_finish() {
+    let app = TestApp::start_demo().await;
+    app.fake.hang_next(); // the first upgrade (Git) hangs until cancelled
+    let result = app.service.submit(upgrade_all()).await.unwrap();
+    let batch = result.batch.unwrap();
+    wait_job_state(&app.service, batch.job_ids[0], JobState::Running).await;
+
+    let cancelling = app.service.cancel_job(batch.job_ids[0]).await.unwrap();
+    assert_eq!(cancelling.state, JobState::Cancelling);
+
+    let first = tokio::time::timeout(TIMEOUT, wait_job_terminal(&app.service, batch.job_ids[0]))
+        .await
+        .expect("cancelling the running job must not hang");
+    assert_eq!(first.state, JobState::Cancelled);
+    let second = tokio::time::timeout(TIMEOUT, wait_job_terminal(&app.service, batch.job_ids[1]))
+        .await
+        .expect("the next batch job must still run");
+    assert_eq!(second.state, JobState::Succeeded);
+    assert_eq!(
+        app.fake.installed_version("Mozilla.Firefox"),
+        Some(Version::new("134.0"))
+    );
+
+    let final_batch = app.service.get_batch(batch.id).unwrap();
+    assert_eq!(final_batch.state, BatchState::Cancelled);
+    assert_eq!(final_batch.total, 2);
+    assert_eq!(final_batch.done, 2);
+    assert_eq!(final_batch.succeeded, 1);
+    assert_eq!(final_batch.cancelled, 1);
+    assert_eq!(final_batch.failed, 0);
+    assert!(final_batch.finished_at.is_some());
+    assert_eq!(
+        app.fake.installed_version("Git.Git"),
+        Some(Version::new("2.46.0")),
+        "the cancelled job must not have upgraded Git"
+    );
 }
