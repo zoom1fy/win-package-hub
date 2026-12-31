@@ -1,0 +1,174 @@
+import { useEffect, useState } from "react";
+import { Button } from "../../components/Button";
+import { EmptyState } from "../../components/EmptyState";
+import { ErrorState } from "../../components/ErrorState";
+import { Icon } from "../../components/Icon";
+import { TextInput } from "../../components/Input";
+import { PageHeader } from "../../components/PageHeader";
+import { SkeletonList } from "../../components/Skeleton";
+import { Spinner } from "../../components/Spinner";
+import { cx } from "../../lib/cx";
+import { packageKey } from "../../lib/format";
+import { useT } from "../../lib/i18n";
+import { SEARCH_MIN_CHARS, isCatalogUsable, useSearchPackages } from "../../lib/queries";
+import { selectPrimaryProvider, useSessionStore } from "../../stores/session";
+import { useUiStore } from "../../stores/ui";
+import { useCatalogBadges } from "../catalog/useCatalogBadges";
+import { PackageDetailsPane } from "./PackageDetailsPane";
+import { ResultList } from "./ResultList";
+
+/** Debounce between the last keystroke and a search request. */
+export const SEARCH_DEBOUNCE_MS = 300;
+
+/** Discover: master-detail package search with debounce, badges and install actions. */
+export function DiscoverPage() {
+  const t = useT();
+  const provider = useSessionStore(selectPrimaryProvider);
+  const providerId = provider?.id ?? null;
+  const usable = isCatalogUsable(provider);
+
+  const [input, setInput] = useState("");
+  // Debounced mirror of the trimmed input; `query` below is derived synchronously
+  // so clearing/shortening the input resets the search state without an effect.
+  const [debouncedInput, setDebouncedInput] = useState("");
+  const selected = useUiStore((state) => state.selectedPackage);
+  const selectPackage = useUiStore((state) => state.selectPackage);
+
+  const trimmedInput = input.trim();
+  const query = trimmedInput.length >= SEARCH_MIN_CHARS ? debouncedInput : "";
+
+  // Debounce: the delayed update only fires from a timer callback, never synchronously.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedInput(trimmedInput), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [trimmedInput]);
+
+  const submitNow = () => {
+    if (trimmedInput.length >= SEARCH_MIN_CHARS) setDebouncedInput(trimmedInput);
+  };
+
+  const { index } = useCatalogBadges(providerId, usable);
+  const searchQuery = useSearchPackages(providerId ?? "", query, usable);
+
+  const hits = searchQuery.data?.hits ?? [];
+  const hasData = searchQuery.data != null;
+  const waitingForFirstResult = query.length >= SEARCH_MIN_CHARS && !hasData && searchQuery.isFetching;
+  const selectedKey = selected ? packageKey(selected.package) : null;
+
+  return (
+    <div className="page discover-page">
+      <PageHeader title={t("discover.title")} subtitle={t("discover.subtitle")} />
+      <div className="discover-layout">
+        <section className="discover-left" aria-label={t("discover.title")}>
+          <form
+            className="search-form"
+            role="search"
+            onSubmit={(event) => {
+              event.preventDefault();
+              submitNow();
+            }}
+          >
+            <TextInput
+              icon="search"
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              placeholder={t("discover.placeholder")}
+              aria-label={t("discover.searchLabel")}
+              autoComplete="off"
+              spellCheck={false}
+              trailing={
+                query.length >= SEARCH_MIN_CHARS && searchQuery.isFetching ? (
+                  <Spinner size={14} label={null} />
+                ) : undefined
+              }
+            />
+            <Button type="submit" variant="primary" disabled={trimmedInput.length < SEARCH_MIN_CHARS}>
+              {t("action.find")}
+            </Button>
+          </form>
+
+          <div className="discover-status" aria-live="polite">
+            {trimmedInput.length === 1 ? (
+              <span className="discover-status__hint">{t("discover.minChars")}</span>
+            ) : null}
+            {query.length >= SEARCH_MIN_CHARS && hasData && !searchQuery.isError ? (
+              <>
+                <span className="discover-status__count">
+                  {t("discover.found", { count: hits.length })}
+                </span>
+                {searchQuery.data?.truncated ? (
+                  <span className="discover-status__truncated">
+                    <Icon name="alert-circle" size={14} />
+                    {t("discover.truncated")}
+                  </span>
+                ) : null}
+                {searchQuery.isFetching ? (
+                  <span className="discover-status__fetching">
+                    <Spinner size={12} label={null} />
+                    {t("discover.searchingIndicator")}
+                  </span>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+
+          <div
+            className={cx("card", "discover-results", searchQuery.isPlaceholderData && "is-stale")}
+            aria-busy={searchQuery.isFetching || undefined}
+          >
+            {query.length < SEARCH_MIN_CHARS ? (
+              <EmptyState
+                icon="search"
+                title={t("discover.startTitle")}
+                description={trimmedInput.length === 1 ? t("discover.minChars") : t("discover.startHint")}
+              />
+            ) : waitingForFirstResult ? (
+              <div className="card-pad">
+                <SkeletonList rows={5} height={62} />
+              </div>
+            ) : searchQuery.isError && !hasData ? (
+              <div className="card-pad">
+                <ErrorState
+                  error={searchQuery.error}
+                  title={t("discover.searchError")}
+                  onRetry={() => void searchQuery.refetch()}
+                  retrying={searchQuery.isFetching}
+                />
+              </div>
+            ) : hasData && hits.length === 0 && !searchQuery.isError ? (
+              <EmptyState
+                icon="search"
+                title={t("discover.nothingFound")}
+                description={t("discover.nothingFoundHint")}
+              />
+            ) : (
+              <>
+                {searchQuery.isError ? (
+                  <div className="card-pad">
+                    <ErrorState
+                      compact
+                      error={searchQuery.error}
+                      title={t("discover.searchError")}
+                      onRetry={() => void searchQuery.refetch()}
+                      retrying={searchQuery.isFetching}
+                    />
+                  </div>
+                ) : null}
+                <ResultList
+                  hits={hits}
+                  selectedKey={selectedKey}
+                  onSelect={selectPackage}
+                  badges={index}
+                />
+              </>
+            )}
+          </div>
+        </section>
+
+        <section className="card discover-details" aria-label={t("discover.details.description")}>
+          <PackageDetailsPane provider={provider} selected={selected} badges={index} usable={usable} />
+        </section>
+      </div>
+    </div>
+  );
+}
