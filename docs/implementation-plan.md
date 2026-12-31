@@ -255,6 +255,26 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 - **Задача:** прогнать user-scope install → cancel (на загрузке) → install → uninstall
   для безопасного тестового пакета, проверить события/историю/refresh; убедиться, что
   пакет удалён; зафиксировать в `docs/poc-winget.md`.
+- **Статус:** первый прогон выполнен (`docs/smoke-t3.4.md`): отмена, установка и удаление
+  через UI работают, пакет удалён; выявлен backend-дефект — устаревший `installed`/`upgrades`
+  в долгоживущей COM-сессии после мутаций (см. T3.4a). T3.4 закрывается после T3.4a и
+  повторной проверки автообновления UI без перезапуска.
+
+### T3.4a. Fix: свежий `installed`/`upgrades` после мутаций в одной COM-сессии — `[~]`
+- **Зависимости:** T3.4 (найденный дефект).
+- **Задача:** устранить устаревший список установленных/обновлений в долгоживущей
+  COM-сессии `WingetProvider`/`WingetClient` после install/uninstall/upgrade (кэш
+  композитного/локального каталога): сбрасывать/пересоздавать читающую COM-сессию
+  (`ComSession`/`PackageManager`) после завершения мутации (в т.ч. при ошибке/отмене,
+  если возможны частичные изменения). Покрыть gated live-тестом провайдера (install →
+  `installed()` в том же provider содержит пакет; uninstall → не содержит) и повторить
+  реальный UI-smoke без перезапуска приложения (автообновление Installed/Discover после
+  `DataChanged`). Машина должна быть очищена.
+- **Файлы:** `crates/winget/**`, `docs/smoke-t3.4.md` (addendum), при необходимости
+  `crates/runtime/**`/frontend (если всплывёт ещё дефект).
+- **Проверка:** `cargo test -p wingui-winget`, gated live-тест, `cargo test --workspace`,
+  clippy/fmt; UI smoke с `BurntSushi.ripgrep.MSVC` (установка → список обновился без
+  перезапуска → удаление → список обновился без перезапуска → очистка).
 
 ---
 
@@ -389,4 +409,5 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 | 2026-12-31 | T4.2 | ElevationBroker + маршрутизация Machine-scope в helper: runtime 20 elevated tests + все 383+ workspace тестов зелёные (после правки 2 тестов дрейфа ARP-id), desktop 30, фронт 67; clippy/fmt ok; production-транспорт PipeHelperTransport, HelperState/HelperStateChanged, helper_stop/restart; UAC-смоук manual (T4.4) | 7adcb82 |
 | 2026-12-31 | T2.3 | фронт на реальных данных: 16 файлов / 107 тестов, typecheck/lint/build ok; реальный read-only smoke через CDP: провайдер Ready 1.30.320, Updates badge 33, Installed 272 (175 «Локальная запись»), поиск git → 50/truncated, детали Git.Git (81 версия), ошибка timeout с retry; ARP/Unknown UX исправлены | d2ef7f5 |
 | 2026-12-31 | T4.3 | helper UI: индикатор в sidebar, карточка в Sources (stop/restart), waiting_for_elevation (UAC) в JobCard/JobDock/ActiveJobInline, админ-ретрай для requires_elevation/helper_uac_declined, баннер helper_lost с обновлением списков/перезапуском, маппинг всех helper-кодов; 19 файлов / 157 тестов, typecheck/lint/build ok | ecd21e4 |
-| 2026-12-31 | T3.3 | тосты завершения single/batch с защитой от дублей/resync, «Повторить с принятием соглашений» (package; source — пояснение), upgrade-запросы из настроек, ARP без upgrade/install, копирование лога; 20 файлов / 186 тестов, typecheck/lint/build ok | см. `feat(ux-toasts)` |
+| 2026-12-31 | T3.3 | тосты завершения single/batch с защитой от дублей/resync, «Повторить с принятием соглашений» (package; source — пояснение), upgrade-запросы из настроек, ARP без upgrade/install, копирование лога; 20 файлов / 186 тестов, typecheck/lint/build ok | 6527458 |
+| 2026-12-31 | T3.4 (прогон 1) | реальный UI smoke через CDP: отмена через UI (118 мс, пакет не установлен), install ripgrep 2.8 с, uninstall 259 мс, тосты/история/логи ок, очистка подтверждена; НАЙДЕН дефект: устаревший installed/upgrades в живой COM-сессии (лечится перезапуском) → T3.4a | см. `docs/smoke-t3.4.md` |
