@@ -10,8 +10,9 @@ import { Icon } from "../../components/Icon";
 import { JobStateBadge } from "../../components/JobStateBadge";
 import { PageHeader } from "../../components/PageHeader";
 import { SkeletonList } from "../../components/Skeleton";
+import { cx } from "../../lib/cx";
 import { settle, toastError, toastSuccess } from "../../lib/feedback";
-import { packageKey } from "../../lib/format";
+import { formatVersion, isUnknownVersion, packageKey } from "../../lib/format";
 import { useT } from "../../lib/i18n";
 import { useForceRefreshUpgrades, useSubmitJobMutation } from "../../lib/mutations";
 import { isCatalogUsable, useUpgrades } from "../../lib/queries";
@@ -44,6 +45,11 @@ function UpdateRow({
         ? t("scope.machine")
         : t("scope.unknown");
   const meta = [item.package.id, item.publisher, item.package.source].filter(Boolean).join(" · ");
+  const installedUnknown = isUnknownVersion(item.installed_version);
+  const availableUnknown = isUnknownVersion(item.available_version);
+  const installedLabel = formatVersion(item.installed_version, t("installed.versionUnknown"));
+  const availableLabel = formatVersion(item.available_version, "—");
+  const rawVersions = `${item.installed_version} → ${item.available_version}`;
 
   return (
     <li className="update-row">
@@ -55,10 +61,21 @@ function UpdateRow({
         label={<span className="update-row__name">{item.name}</span>}
         description={<span className="update-row__meta">{meta}</span>}
       />
-      <div className="update-row__versions" title={`${item.installed_version} → ${item.available_version}`}>
-        <span className="update-row__installed">{item.installed_version}</span>
+      <div className="update-row__versions" title={rawVersions}>
+        <span
+          className={cx("update-row__installed", installedUnknown && "is-unknown")}
+          title={
+            installedUnknown
+              ? t("installed.versionUnknownHint", { raw: item.installed_version || "—" })
+              : item.installed_version
+          }
+        >
+          {installedLabel}
+        </span>
         <Icon name="arrow-right" size={14} />
-        <span className="update-row__available">{item.available_version}</span>
+        <span className="update-row__available" title={item.available_version}>
+          {availableUnknown ? availableLabel : item.available_version}
+        </span>
       </div>
       <div className="update-row__scope">
         <Badge tone="neutral">{scopeText}</Badge>
@@ -193,6 +210,10 @@ export function UpdatesPage() {
       <section className="card" aria-label={t("updates.title")}>
         {upgradesQuery.isLoading ? (
           <div className="card-pad">
+            <div className="loading-hint" role="status">
+              <Icon name="updates" size={14} />
+              <span>{t("updates.loadingHint")}</span>
+            </div>
             <SkeletonList rows={4} height={58} />
           </div>
         ) : upgradesQuery.isError && !hasUpgrades ? (

@@ -190,7 +190,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 - **Проверка:** `cargo test -p wingui-runtime -p wingui-desktop`.
 - **Выход:** runtime отдаёт реальные данные winget и статус провайдера.
 
-### T2.3. Frontend: Discover / Installed / Updates на реальных данных — `[~]`
+### T2.3. Frontend: Discover / Installed / Updates на реальных данных — `[x]`
 - **Зависимости:** T1.4, T2.2.
 - **Задача:** подключить реальные команды; экран Discover (debounce 250–300 мс, отмена
   предыдущего поиска, `truncated` → «уточните запрос», фильтр источника, master-detail,
@@ -286,7 +286,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 - **Проверка:** `cargo test -p wingui-runtime -p wingui-desktop`.
 - **Выход:** machine-операции уходят в helper, UI получает состояния.
 
-### T4.3. Frontend: helper-состояния и админ-ретрай — `[ ]`
+### T4.3. Frontend: helper-состояния и админ-ретрай — `[~]`
 - **Зависимости:** T4.2.
 - **Задача:** индикатор helper'а, статусы `WaitingForElevation` (UAC), действия
   «Повторить от имени администратора», баннеры `helper.uac_declined`, `helper.lost`,
@@ -386,4 +386,5 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 | 2026-12-31 | T1.5 | smoke: окно открывается, UI рендерится (скриншоты dev и embedded), provider Ready, бейдж обновлений 2, `ui_ready` вызывается, закрытие graceful (exit 0); исправлен devUrl/Vite host на 127.0.0.1 (Vite слушал ::1 → ERR_CONNECTION_REFUSED) | 05d68c1 |
 | 2026-12-31 | T4.1 | helper: 95 тестов (proto 29, platform-win 23, helper 43) passed; DACL/SID/impersonation/name-check; реальные мутации через WingetProvider в сервере (FakeProvider в тестах); WinMD и манифест на месте; clippy/fmt ok; UAC-смоук manual (T4.4) | 5f096a4 |
 | 2026-12-31 | T2.2 | desktop default → WingetProvider (fake по WINGUI_FAKE_PROVIDER=1); WinMD копируется рядом с wingui.exe (debug/release); ARP-id валидны (272 installed, 0 fail validate); live runtime+desktop tests ok (Ready 1.30.320, installed 272, upgrades 33, details ARP → not_found); core/winget/runtime/testkit/desktop tests + clippy/fmt ok; frontend 66 tests ok | 7bda988 |
-| 2026-12-31 | T4.2 | ElevationBroker + маршрутизация Machine-scope в helper: runtime 20 elevated tests + все 383+ workspace тестов зелёные (после правки 2 тестов дрейфа ARP-id), desktop 30, фронт 67; clippy/fmt ok; production-транспорт PipeHelperTransport, HelperState/HelperStateChanged, helper_stop/restart; UAC-смоук manual (T4.4) | см. `feat(elevation)` |
+| 2026-12-31 | T4.2 | ElevationBroker + маршрутизация Machine-scope в helper: runtime 20 elevated tests + все 383+ workspace тестов зелёные (после правки 2 тестов дрейфа ARP-id), desktop 30, фронт 67; clippy/fmt ok; production-транспорт PipeHelperTransport, HelperState/HelperStateChanged, helper_stop/restart; UAC-смоук manual (T4.4) | 7adcb82 |
+| 2026-12-31 | T2.3 | фронт на реальных данных: 16 файлов / 107 тестов, typecheck/lint/build ok; реальный read-only smoke через CDP: провайдер Ready 1.30.320, Updates badge 33, Installed 272 (175 «Локальная запись»), поиск git → 50/truncated, детали Git.Git (81 версия), ошибка timeout с retry; ARP/Unknown UX исправлены | см. `feat(real-data-ui)` |

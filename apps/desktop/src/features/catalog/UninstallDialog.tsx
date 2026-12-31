@@ -3,6 +3,7 @@ import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
 import { toastError, toastSuccess } from "../../lib/feedback";
+import { formatVersion, isLocalWingetRecord } from "../../lib/format";
 import { useT } from "../../lib/i18n";
 import { useSubmitJobMutation } from "../../lib/mutations";
 import { buildUninstallRequest } from "../../lib/requests";
@@ -23,6 +24,10 @@ export function UninstallDialog({ pkg, onClose }: UninstallDialogProps) {
       : pkg.scope === "machine"
         ? t("scope.machine")
         : t("scope.unknown");
+  const localRecord = isLocalWingetRecord(pkg.package);
+  const sourceLabel =
+    pkg.package.source ??
+    (localRecord ? t("uninstall.sourceLocal") : t("discover.details.sourceDefault"));
 
   const submit = () => {
     mutation.mutate(buildUninstallRequest(pkg), {
@@ -59,8 +64,12 @@ export function UninstallDialog({ pkg, onClose }: UninstallDialogProps) {
           <dd>{pkg.package.id}</dd>
         </div>
         <div className="modal-facts__row">
+          <dt>{t("discover.details.source")}</dt>
+          <dd>{sourceLabel}</dd>
+        </div>
+        <div className="modal-facts__row">
           <dt>{t("installed.col.version")}</dt>
-          <dd>{pkg.installed_version}</dd>
+          <dd>{formatVersion(pkg.installed_version, t("installed.versionUnknown"))}</dd>
         </div>
         <div className="modal-facts__row">
           <dt>{t("installed.col.scope")}</dt>
@@ -69,7 +78,11 @@ export function UninstallDialog({ pkg, onClose }: UninstallDialogProps) {
           </dd>
         </div>
       </dl>
-      <p className="modal__hint">{t("uninstall.hint", { provider: pkg.package.provider })}</p>
+      <p className="modal__hint">
+        {localRecord
+          ? t("uninstall.localRecordNote", { provider: pkg.package.provider })
+          : t("uninstall.hint", { provider: pkg.package.provider })}
+      </p>
     </Modal>
   );
 }

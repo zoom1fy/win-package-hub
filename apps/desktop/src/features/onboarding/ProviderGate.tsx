@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Button, type ButtonSize, type ButtonVariant } from "../../components/Button";
 import { Icon } from "../../components/Icon";
 import { Spinner } from "../../components/Spinner";
-import { describeProviderReason } from "../../lib/errors";
+import { describeProviderReason, describeProviderReasonHint } from "../../lib/errors";
 import { settle, toastError, toastSuccess } from "../../lib/feedback";
 import { useT } from "../../lib/i18n";
 import { useRefreshProviderStatusMutation } from "../../lib/mutations";
@@ -69,6 +69,10 @@ export function ProviderGate({ children }: { children: ReactNode }) {
 
   const status = provider.status;
   const name = providerDisplayName(provider);
+  const reasonHint =
+    status.state === "degraded" || status.state === "unavailable"
+      ? describeProviderReasonHint(status.reason)
+      : null;
 
   if (status.state === "checking") {
     return (
@@ -103,12 +107,15 @@ export function ProviderGate({ children }: { children: ReactNode }) {
               <dd>
                 <code className="code-chip">{status.reason}</code>{" "}
                 {describeProviderReason(status.reason)}
+                {reasonHint ? <div className="provider-facts__hint">{reasonHint}</div> : null}
               </dd>
             </div>
             {status.details ? (
               <div className="provider-facts__row">
                 <dt>{t("onboarding.details")}</dt>
-                <dd className="provider-facts__details">{status.details}</dd>
+                <dd className="provider-facts__details" title={t("onboarding.details")}>
+                  {status.details}
+                </dd>
               </div>
             ) : null}
           </dl>
@@ -128,7 +135,13 @@ export function ProviderGate({ children }: { children: ReactNode }) {
             <div className="provider-banner__text">
               <code className="code-chip">{status.reason}</code>{" "}
               {describeProviderReason(status.reason)}
-              {status.details ? <span className="provider-banner__details"> — {status.details}</span> : null}
+              {reasonHint ? <span> — {reasonHint}</span> : null}
+              {status.details ? (
+                <details className="provider-banner__details">
+                  <summary>{t("onboarding.details")}</summary>
+                  <code className="provider-banner__details-text">{status.details}</code>
+                </details>
+              ) : null}
             </div>
           </div>
           <ProviderRetryButton providerId={provider.id} size="sm" variant="secondary" />

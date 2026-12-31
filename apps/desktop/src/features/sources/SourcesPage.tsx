@@ -5,7 +5,7 @@ import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
 import { Icon } from "../../components/Icon";
 import { PageHeader } from "../../components/PageHeader";
-import { describeProviderReason } from "../../lib/errors";
+import { describeProviderReason, describeProviderReasonHint } from "../../lib/errors";
 import { settle, toastError, toastSuccess } from "../../lib/feedback";
 import { useT, type Translator } from "../../lib/i18n";
 import { useRefreshProviderStatusMutation } from "../../lib/mutations";
@@ -54,6 +54,10 @@ function ProviderCard({
   const status = provider.status;
   const name = providerDisplayName(provider);
   const version = providerVersion(provider);
+  const reasonHint =
+    status.state === "degraded" || status.state === "unavailable"
+      ? describeProviderReasonHint(status.reason)
+      : null;
   const stateLabel =
     status.state === "ready"
       ? t("provider.ready")
@@ -91,7 +95,10 @@ function ProviderCard({
           <div className="provider-status-box__row">
             <span className="provider-status-box__label">{t("sources.reason")}</span>
             <code className="code-chip">{status.reason}</code>
-            <span>{describeProviderReason(status.reason)}</span>
+            <span>
+              {describeProviderReason(status.reason)}
+              {reasonHint ? ` — ${reasonHint}` : null}
+            </span>
           </div>
           {status.details ? (
             <div className="provider-status-box__row">

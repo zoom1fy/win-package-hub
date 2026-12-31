@@ -13,6 +13,7 @@ import { TextInput } from "../../components/Input";
 import { Modal } from "../../components/Modal";
 import { Select, type SelectOption } from "../../components/Select";
 import { toastError, toastSuccess } from "../../lib/feedback";
+import { sortVersionsNewestFirst } from "../../lib/format";
 import { useT } from "../../lib/i18n";
 import { useSubmitJobMutation } from "../../lib/mutations";
 import { buildInstallRequest } from "../../lib/requests";
@@ -56,7 +57,8 @@ export function InstallDialog({ pkg, details, settings, onClose }: InstallDialog
 
   const versionOptions: SelectOption<string>[] = [
     { value: LATEST, label: latestLabel },
-    ...(details?.versions ?? []).map((value) => ({ value, label: value })),
+    // Newest first, matching the details pane; the native select handles 80+ options fine.
+    ...sortVersionsNewestFirst(details?.versions ?? []).map((value) => ({ value, label: value })),
   ];
   const scopeOptions: SelectOption<InstallScopeDto>[] = [
     { value: "any", label: t("install.scope.any") },

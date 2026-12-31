@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../lib/ipc";
 import { useSessionStore } from "../../stores/session";
@@ -109,5 +109,221 @@ describe("DiscoverPage", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Установка пакета" });
     expect(dialog).toBeInTheDocument();
+  });
+
+  describe("real winget provider data", () => {
+    function useWingetProvider() {
+      useSessionStore.getState().hydrateFromSnapshot(
+        makeSnapshot({
+          seq: 1,
+          providers: [
+            makeProvider({
+              id: "winget",
+              status: {
+                state: "ready",
+                id: "winget",
+                name: "Windows Package Manager",
+                version: "1.30.320",
+                cli_available: true,
+              },
+            }),
+          ],
+        }),
+      );
+    }
+
+    it("shows an informative loading state for the winget provider and handles Enter without duplicates", async () => {
+      useWingetProvider();
+      let resolveSearch: (value: ReturnType<typeof makeSearchResult>) => void = () => undefined;
+      const searchSpy = vi.spyOn(api, "searchPackages").mockReturnValue(
+        new Promise((resolve) => {
+          resolveSearch = resolve;
+        }),
+      );
+      vi.spyOn(api, "listInstalled").mockResolvedValue([]);
+      vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+
+      const { container } = renderWithProviders(<DiscoverPage />);
+      const input = screen.getByRole("textbox", { name: "Поиск по каталогу" });
+      fireEvent.change(input, { target: { value: "git" } });
+
+      await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1), { timeout: 2000 });
+      expect(searchSpy).toHaveBeenCalledWith({
+        provider: "winget",
+        query: { text: "git", sources: null, limit: 50, exact_id: false },
+      });
+      expect(
+        screen.getAllByText("Поиск по источникам winget и Microsoft Store…").length,
+      ).toBeGreaterThan(0);
+      expect(
+        screen.getByText("Первый запрос может занять несколько секунд: опрашиваются оба источника."),
+      ).toBeInTheDocument();
+
+      // Submitting the same query again while it is in flight must not issue a duplicate request.
+      fireEvent.submit(input.closest("form") as HTMLFormElement);
+      expect(searchSpy).toHaveBeenCalledTimes(1);
+
+      const msstoreHit = makeSummary({
+        package: fakeRef("9NBLGGH4NNS1", "msstore", "winget"),
+        name: "Store Package",
+        publisher: "Microsoft Corporation",
+        latest_version: "1.0.0",
+        icon_url: "https://cdn.winget.microsoft.com/icons/msstore/9nblggh4nns1.ico",
+      });
+      const wingetHit = makeSummary({
+        package: fakeRef("Git.Git", "winget", "winget"),
+        name: "Git",
+        icon_url: "https://cdn.winget.microsoft.com/icons/git.git.ico",
+      });
+      resolveSearch(makeSearchResult({ hits: [wingetHit, msstoreHit], truncated: true }));
+
+      expect(await screen.findByText("Store Package")).toBeInTheDocument();
+      expect(screen.getByText("Найдено: 2")).toBeInTheDocument();
+      expect(screen.getByText("Показаны не все совпадения — уточните запрос")).toBeInTheDocument();
+
+      // Source badges distinguish winget and msstore hits; external icon_url is never rendered
+      // as an <img> (CSP forbids https images), so there is no broken image.
+      const storeRow = screen.getByText("Store Package").closest("button") as HTMLElement;
+      expect(within(storeRow).getByText("msstore")).toHaveAttribute("title", "Источник: msstore");
+      const gitRow = screen.getByText("Git").closest("button") as HTMLElement;
+      expect(within(gitRow).getByText("winget")).toHaveAttribute("title", "Источник: winget");
+      expect(container.querySelectorAll("img")).toHaveLength(0);
+
+      // Enter on the unchanged query still does not create a duplicate request.
+      fireEvent.submit(input.closest("form") as HTMLFormElement);
+      expect(searchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("lets stale responses arrive without overwriting newer query results", async () => {
+      useWingetProvider();
+      let resolveGit: (value: ReturnType<typeof makeSearchResult>) => void = () => undefined;
+      let resolveSevenZip: (value: ReturnType<typeof makeSearchResult>) => void = () => undefined;
+      const searchSpy = vi.spyOn(api, "searchPackages").mockImplementation(({ query }) => {
+        if (query.text === "git") {
+          return new Promise((resolve) => {
+            resolveGit = resolve;
+          });
+        }
+        return new Promise((resolve) => {
+          resolveSevenZip = resolve;
+        });
+      });
+      vi.spyOn(api, "listInstalled").mockResolvedValue([]);
+      vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+
+      renderWithProviders(<DiscoverPage />);
+      const input = screen.getByRole("textbox", { name: "Поиск по каталогу" });
+
+      fireEvent.change(input, { target: { value: "git" } });
+      await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1), { timeout: 2000 });
+
+      fireEvent.change(input, { target: { value: "7zip" } });
+      await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(2), { timeout: 2000 });
+
+      const sevenZipHit = makeSummary({
+        package: fakeRef("7zip.7zip", "winget", "winget"),
+        name: "7-Zip",
+        publisher: "Igor Pavlov",
+        latest_version: "26.07",
+      });
+      resolveSevenZip(makeSearchResult({ hits: [sevenZipHit], truncated: false }));
+      expect(await screen.findByText("7-Zip")).toBeInTheDocument();
+
+      // The older "git" response resolves last but must not replace the "7zip" results.
+      resolveGit(makeSearchResult({ hits: [git], truncated: false }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.getByText("7-Zip")).toBeInTheDocument();
+      expect(screen.queryByText("Git.Git")).not.toBeInTheDocument();
+      expect(screen.getByText("Найдено: 1")).toBeInTheDocument();
+    });
+
+    it("renders 81 versions, license and homepage as text, and does not render the external icon", async () => {
+      useWingetProvider();
+      const wingetGit = makeSummary({
+        package: fakeRef("Git.Git", "winget", "winget"),
+        name: "Git",
+        publisher: "The Git Development Community",
+        latest_version: "2.56.1.2",
+        icon_url: "https://cdn.winget.microsoft.com/icons/git.git.ico",
+      });
+      vi.spyOn(api, "searchPackages").mockResolvedValue(makeSearchResult({ hits: [wingetGit] }));
+      vi.spyOn(api, "listInstalled").mockResolvedValue([]);
+      vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+      const versions = Array.from({ length: 81 }, (_, index) => `2.${24 + index}.0`);
+      const detailsSpy = vi.spyOn(api, "getPackageDetails").mockResolvedValue(
+        makeDetails({
+          package: fakeRef("Git.Git", "winget", "winget"),
+          name: "Git",
+          latest_version: "2.56.1.2",
+          versions,
+          icon_url: "https://cdn.winget.microsoft.com/icons/git.git.ico",
+          description: "Git is a free and open source distributed version control system.",
+        }),
+      );
+
+      const { container } = renderWithProviders(<DiscoverPage />);
+      fireEvent.change(screen.getByRole("textbox", { name: "Поиск по каталогу" }), {
+        target: { value: "git" },
+      });
+      const row = await screen.findByRole("button", { name: /Git\.Git/ }, { timeout: 2000 });
+      fireEvent.click(row);
+
+      await waitFor(() =>
+        expect(detailsSpy).toHaveBeenCalledWith("winget", wingetGit.package),
+      );
+      expect(await screen.findByText("Версий в каталоге: 81")).toBeInTheDocument();
+      const versionsBox = screen.getByLabelText("Версий в каталоге: 81");
+      expect(versionsBox.querySelectorAll(".chip")).toHaveLength(81);
+      // Newest version first, scrollable container.
+      expect(versionsBox.firstElementChild).toHaveTextContent("2.104.0");
+
+      expect(screen.getByText("GPL-2.0")).toBeInTheDocument();
+      expect(screen.getByText("https://git-scm.com")).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /git-scm/ })).not.toBeInTheDocument();
+      expect(container.querySelectorAll("img")).toHaveLength(0);
+      expect(screen.getByText("Не установлен")).toBeInTheDocument();
+
+      // The install dialog's version select handles all 81 versions (+ "latest").
+      fireEvent.click(screen.getByRole("button", { name: "Установить" }));
+      const dialog = await screen.findByRole("dialog", { name: "Установка пакета" });
+      const select = within(dialog).getByLabelText("Версия") as HTMLSelectElement;
+      expect(select.querySelectorAll("option")).toHaveLength(82);
+      expect(select.options[0]).toHaveTextContent("Последняя доступная (2.56.1.2)");
+      // Newest first: 2.104.0 is the last generated version and follows "latest".
+      expect(select.options[1].value).toBe("2.104.0");
+    });
+
+    it("retries a timed-out search from 'Найти' without creating duplicate requests", async () => {
+      useWingetProvider();
+      const searchSpy = vi
+        .spyOn(api, "searchPackages")
+        .mockRejectedValueOnce({
+          code: "timeout",
+          message: "operation `search` timed out",
+          retryable: true,
+        })
+        .mockResolvedValueOnce(makeSearchResult({ hits: [git] }));
+      vi.spyOn(api, "listInstalled").mockResolvedValue([]);
+      vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+
+      renderWithProviders(<DiscoverPage />);
+      const input = screen.getByRole("textbox", { name: "Поиск по каталогу" });
+      fireEvent.change(input, { target: { value: "git" } });
+
+      await screen.findByText("Не удалось выполнить поиск", undefined, { timeout: 2000 });
+      expect(screen.getByText("Превышено время ожидания")).toBeInTheDocument();
+      expect(screen.getByText("operation `search` timed out")).toBeInTheDocument();
+      expect(searchSpy).toHaveBeenCalledTimes(1);
+
+      // "Найти" with the unchanged failed query retries once.
+      fireEvent.click(screen.getByRole("button", { name: "Найти" }));
+      expect(await screen.findByText("Git")).toBeInTheDocument();
+      expect(searchSpy).toHaveBeenCalledTimes(2);
+
+      // Clicking again after success does not refetch an unchanged, fresh query.
+      fireEvent.click(screen.getByRole("button", { name: "Найти" }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(searchSpy).toHaveBeenCalledTimes(2);
+    });
   });
 });

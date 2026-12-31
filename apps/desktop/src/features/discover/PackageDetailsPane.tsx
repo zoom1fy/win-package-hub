@@ -6,7 +6,7 @@ import { EmptyState } from "../../components/EmptyState";
 import { ErrorState } from "../../components/ErrorState";
 import { Skeleton } from "../../components/Skeleton";
 import { settle, toastError, toastSuccess } from "../../lib/feedback";
-import { monogram } from "../../lib/format";
+import { formatVersion, monogram, sortVersionsNewestFirst } from "../../lib/format";
 import { useT } from "../../lib/i18n";
 import { useSubmitJobMutation } from "../../lib/mutations";
 import { usePackageDetails } from "../../lib/queries";
@@ -60,7 +60,9 @@ export function PackageDetailsPane({ provider, selected, badges, usable }: Packa
   const canInstall = capabilities?.install ?? false;
   const canUninstall = capabilities?.uninstall ?? false;
   const canUpgrade = capabilities?.upgrade ?? false;
-  const versionsDesc = details?.versions.length ? details.versions.slice().reverse().join(", ") : "—";
+  const source = selected.package.source;
+  const versions = details?.versions ?? [];
+  const versionsNewestFirst = sortVersionsNewestFirst(versions);
 
   return (
     <div className="details-pane">
@@ -73,14 +75,15 @@ export function PackageDetailsPane({ provider, selected, badges, usable }: Packa
           {selected.publisher ? <div className="details-header__publisher">{selected.publisher}</div> : null}
           <div className="details-header__id">
             <span className="details-id">{selected.package.id}</span>
-            <Badge tone="neutral">
-              {selected.package.source ?? t("discover.details.sourceDefault")}
+            <Badge tone={source === "msstore" ? "info" : "neutral"}>
+              {source ?? t("discover.details.sourceDefault")}
             </Badge>
           </div>
           <div className="details-header__badges">
             {installed ? (
               <Badge tone="success" icon="check" size="md">
-                {t("discover.badge.installed")} · {installed.installed_version}
+                {t("discover.badge.installed")} ·{" "}
+                {formatVersion(installed.installed_version, t("installed.versionUnknown"))}
               </Badge>
             ) : null}
             {upgrade ? (
@@ -98,6 +101,8 @@ export function PackageDetailsPane({ provider, selected, badges, usable }: Packa
       </header>
 
       {selected.summary ? <p className="details-summary">{selected.summary}</p> : null}
+
+      {source === "msstore" ? <p className="details-note">{t("discover.msstoreNote")}</p> : null}
 
       <div className="details-actions">
         {activeJob ? (
@@ -200,8 +205,24 @@ export function PackageDetailsPane({ provider, selected, badges, usable }: Packa
               <dd>{details.license ?? "—"}</dd>
             </div>
             <div className="details-meta__row">
-              <dt>{t("discover.details.versionsCount", { count: details.versions.length })}</dt>
-              <dd className="details-meta__break">{versionsDesc}</dd>
+              <dt>{t("discover.details.versionsCount", { count: versions.length })}</dt>
+              <dd className="details-meta__break">
+                {versionsNewestFirst.length > 0 ? (
+                  <div
+                    className="details-versions"
+                    tabIndex={0}
+                    aria-label={t("discover.details.versionsCount", { count: versions.length })}
+                  >
+                    {versionsNewestFirst.map((version, index) => (
+                      <span className="chip chip--mono" key={`${version}-${index}`}>
+                        {version}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  "—"
+                )}
+              </dd>
             </div>
             {details.installer_types.length > 0 ? (
               <div className="details-meta__row">

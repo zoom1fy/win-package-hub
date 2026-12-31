@@ -43,17 +43,25 @@ export function DiscoverPage() {
     return () => window.clearTimeout(timer);
   }, [trimmedInput]);
 
-  const submitNow = () => {
-    if (trimmedInput.length >= SEARCH_MIN_CHARS) setDebouncedInput(trimmedInput);
-  };
-
   const { index } = useCatalogBadges(providerId, usable);
   const searchQuery = useSearchPackages(providerId ?? "", query, usable);
+
+  const submitNow = () => {
+    if (trimmedInput.length < SEARCH_MIN_CHARS) return;
+    if (trimmedInput === debouncedInput) {
+      // Same query: never issue a duplicate request, but let Enter/"Найти" retry a failed search.
+      if (searchQuery.isError && !searchQuery.isFetching) void searchQuery.refetch();
+      return;
+    }
+    setDebouncedInput(trimmedInput);
+  };
 
   const hits = searchQuery.data?.hits ?? [];
   const hasData = searchQuery.data != null;
   const waitingForFirstResult = query.length >= SEARCH_MIN_CHARS && !hasData && searchQuery.isFetching;
   const selectedKey = selected ? packageKey(selected.package) : null;
+  const searchingLabel =
+    providerId === "winget" ? t("discover.searchingSources") : t("discover.searching");
 
   return (
     <div className="page discover-page">
@@ -91,6 +99,12 @@ export function DiscoverPage() {
             {trimmedInput.length === 1 ? (
               <span className="discover-status__hint">{t("discover.minChars")}</span>
             ) : null}
+            {waitingForFirstResult ? (
+              <span className="discover-status__fetching" role="status">
+                <Spinner size={12} label={null} />
+                {searchingLabel}
+              </span>
+            ) : null}
             {query.length >= SEARCH_MIN_CHARS && hasData && !searchQuery.isError ? (
               <>
                 <span className="discover-status__count">
@@ -123,7 +137,12 @@ export function DiscoverPage() {
                 description={trimmedInput.length === 1 ? t("discover.minChars") : t("discover.startHint")}
               />
             ) : waitingForFirstResult ? (
-              <div className="card-pad">
+              <div className="card-pad discover-loading" role="status" aria-live="polite">
+                <div className="discover-loading__title">
+                  <Spinner size={14} label={null} />
+                  <span>{searchingLabel}</span>
+                </div>
+                <div className="discover-loading__hint">{t("discover.searchingSlowHint")}</div>
                 <SkeletonList rows={5} height={62} />
               </div>
             ) : searchQuery.isError && !hasData ? (
