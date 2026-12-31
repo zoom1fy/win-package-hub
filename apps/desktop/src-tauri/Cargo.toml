@@ -3,6 +3,32 @@ name = "wingui-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "wingui desktop shell: Tauri 2 adapter over wingui-runtime (DTO, commands, events)"
+
+[lib]
+name = "wingui_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "wingui"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
-
+wingui-core = { path = "../../../crates/core" }
+wingui-runtime = { path = "../../../crates/runtime" }
+# FakeProvider is wired in for the Tauri runtime until the real winget provider is
+# connected (T2.2); the dependency is expected to move behind a feature/dev-only edge then.
+wingui-testkit = { path = "../../../crates/testkit" }
+tauri = { version = "2", features = [] }
+tauri-specta = { version = "=2.0.0", features = ["derive", "typescript"] }
+specta = { version = "=2.0.0", features = ["derive", "chrono04", "serde_json1"] }
+specta-typescript = "0.1"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+chrono.workspace = true

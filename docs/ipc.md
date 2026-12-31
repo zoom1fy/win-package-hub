@@ -1,0 +1,313 @@
+# IPC-контракт `wingui` (Tauri 2 backend ↔ frontend)
+
+Документ описывает контракт между Tauri-бэкендом (`apps/desktop/src-tauri`) и будущим
+фронтендом (T1.4). Источник истины — код: DTO и `ApiError` в
+`apps/desktop/src-tauri/src/ipc.rs`, команды в `src/commands.rs`, события в `src/events.rs`.
+TypeScript-биндинги генерируются из этих типов в `apps/desktop/src/bindings.ts`
+(`tauri-specta` 2.0.0 + `specta` 2.0.0) и **не редактируются руками**.
+
+## 1. Общая схема
+
+- Бэкенд — тонкий адаптер над `wingui-runtime` (`AppService`), состояние Tauri —
+  `DesktopState { svc: AppService, data_dir, runtime_mode, ui_ready }`.
+- Команды (`#[tauri::command]`) тонкие: извлекают `State<'_, DesktopState>` (или `AppHandle`)
+  и вызывают `*_impl(&AppService, …)`; вся конвертация DTO и маппинг ошибок — в `*_impl`.
+- Runtime-события (`EventEnvelope { seq, event }`) pump пересылает в WebView одним Tauri-событием
+  `app://event` (payload — `EventEnvelopeDto`).
+- Ошибки — типизированный `ApiError`; UI переводит `code` в текст/действия и **не парсит
+  `message`**.
+- Все DTO сериализуются в `snake_case` (поля и варианты enum'ов) — это ровно та же JSON-форма,
+  что у runtime/core-типов (проверяется round-trip тестами в `ipc::tests`).
+
+## 2. Событие `app://event`
+
+Одно Tauri-событие `"app://event"`; payload:
+
+```ts
+type EventEnvelopeDto = {
+  seq: number;          // глобальный монотонный счётчик, стартует с 1, не сбрасывается
+  event: AppEventDto;
+};
+
+type AppEventDto =
+  | { type: "job_updated"; data: JobSnapshotDto }
+  | { type: "batch_updated"; data: BatchSnapshotDto }
+  | { type: "data_changed"; data: { scope: DataScopeDto } }
+  | { type: "provider_status_changed"; data: ProviderStatusDto }
+  | { type: "settings_changed"; data: SettingsDto }
+  | { type: "resync_required" };   // unit-вариант, без поля data
+```
+
+- `DataScopeDto`: `"installed" | "upgrades" | "sources" | "providers" | "history"`.
+  `data_changed` — сигнал инвалидации кэша соответствующего датасета (TanStack Query).
+- `job_updated` / `batch_updated` несут **полный** snapshot. `revision` начинается с `1` и растёт
+  на каждом изменении; применять только snapshot с `revision` больше уже известной.
+- Прогресс коалесится до ~10 Гц на job (в Tauri-режиме `progress_emit_interval = 50 мс`).
+  **Логи через события не идут** — UI опрашивает `get_job_log` при открытой панели лога.
+- При лаге broadcast-буфера (`RecvError::Lagged`) pump вызывает `EventBus::recv_or_resync`:
+  шина вычитывает устаревший backlog и эмитит `resync_required` (со следующим `seq`), который
+  приходит в WebView как обычный конверт. Вызывать голый `rx.recv()` в обход
+  `recv_or_resync` нельзя.
+- Транспорт best-effort: события, отправленные до подписки WebView, не доигрываются — их
+  состояние покрывает `app_snapshot()`.
+
+Подписка во фронтенде (через сгенерированные биндинги):
+
+```ts
+import { events } from "./bindings";
+
+const unlisten = await events.appEvent.listen((e) => {
+  const { seq, event } = e.payload;
+  // ...
+});
+```
+
+`bindings.ts` импортирует `@tauri-apps/api/core` и `@tauri-apps/api/event`, поэтому в T1.4 нужна
+зависимость `@tauri-apps/api` v2.
+
+### Порядок инициализации фронтенда
+
+1. `await events.appEvent.listen(handler)` — подписаться **до** первого запроса snapshot.
+2. `const snap = unwrap(await commands.appSnapshot())` — получить `AppSnapshotDto`:
+   `{ seq, providers, active_jobs, batches, settings }`.
+3. Применить snapshot как базовое состояние; **отбрасывать события с `seq <= snap.seq`**
+   (запомнить `lastSeq = snap.seq`, применять только `seq > lastSeq`).
+4. `await commands.uiReady()` — показать и сфокусировать скрытое окно `main`.
+   Если фронт не вызвал `ui_ready` за 3 с (ошибка загрузки/скрипта), бэкенд сам покажет окно
+   (fallback-таймер), чтобы приложение не осталось невидимым.
+5. На `resync_required`: снова `app_snapshot()`, заменить состояние jobs/batches/settings/
+   providers, `lastSeq = snap.seq`, инвалидировать все query-кэши (данные каталога могли
+   измениться, пока события терялись). События с `seq <= snap.seq`, пришедшие после, отбросить.
+
+## 3. Команды
+
+Все команды — `async`, возвращают `Result<T, ApiError>`. В сгенерированных биндингах имена
+accessor'ов — `camelCase`, IPC-имена — `snake_case` (Tauri сам переименовывает аргументы в
+`camelCase`: `job_id` → `jobId`, `tail_bytes` → `tailBytes`).
+
+| IPC-имя (`commands.*`) | Аргументы (TS) | Результат `data` |
+|---|---|---|
+| `ui_ready` → `uiReady()` | — | `null` |
+| `app_snapshot` → `appSnapshot()` | — | `AppSnapshotDto` |
+| `get_settings` → `getSettings()` | — | `SettingsDto` |
+| `update_settings` → `updateSettings(settings)` | `settings: SettingsDto` | `SettingsDto` (сохранённое значение) |
+| `search_packages` → `searchPackages(req)` | `req: SearchRequestDto` | `SearchResultDto` |
+| `get_package_details` → `getPackageDetails(provider, _package)` | `provider: string`, `package: PackageRefDto` | `PackageDetailsDto` |
+| `list_installed` → `listInstalled(req)` | `req: ListInstalledRequestDto` | `InstalledPackageDto[]` |
+| `list_upgrades` → `listUpgrades(req)` | `req: ListUpgradesRequestDto` | `UpgradeCandidateDto[]` |
+| `refresh_provider_status` → `refreshProviderStatus(provider)` | `provider: string` | `ProviderStatusDto` |
+| `submit_job` → `submitJob(req)` | `req: SubmitRequestDto` | `SubmitResultDto` |
+| `cancel_job` → `cancelJob(jobId)` | `jobId: string` (UUID) | `JobSnapshotDto` |
+| `cancel_batch` → `cancelBatch(batchId)` | `batchId: string` (UUID) | `BatchSnapshotDto` |
+| `retry_job` → `retryJob(jobId)` | `jobId: string` (UUID) | `SubmitResultDto` |
+| `list_jobs` → `listJobs()` | — | `JobSnapshotDto[]` (только активные, в порядке отправки) |
+| `get_job` → `getJob(jobId)` | `jobId: string` (UUID) | `JobSnapshotDto` (активный, недавний или из истории) |
+| `list_batches` → `listBatches()` | — | `BatchSnapshotDto[]` (батчи текущей сессии) |
+| `get_batch` → `getBatch(batchId)` | `batchId: string` (UUID) | `BatchSnapshotDto` |
+| `list_history` → `listHistory(query)` | `query: HistoryQueryDto` (`{}` = defaults) | `HistoryPageDto` |
+| `get_job_log` → `getJobLog(jobId, tailBytes)` | `jobId: string`, `tailBytes: number \| null` | `string` |
+
+Примечания:
+
+- `getPackageDetails(provider, _package)`: аргумент `provider` обязателен и должен совпадать с
+  `package.provider`, иначе `ApiError { code: "invalid_request" }`. В TS параметр называется
+  `_package` (зарезервированное слово `package`), вызов позиционный.
+- `listInstalled` / `listUpgrades`: `{ provider?: string | null, force?: boolean }`;
+  `provider = null`/не задан — все зарегистрированные провайдеры (агрегация),
+  `provider = "<id>"` — только этот провайдер (неизвестный id → `provider_not_found`),
+  `force = true` — обойти кэш запроса.
+- `getJobLog`: `tailBytes = null` — весь лог; число — не более N байт с конца (UTF-8-safe).
+  Неизвестный/ещё не писавший лог job возвращает `""` (без ошибки), некорректный UUID —
+  `invalid_request`.
+- `cancelJob` идемпотентен: для уже завершённого job возвращается его финальный snapshot.
+- `retryJob` создаёт **новый** job из сохранённого запроса; допустим только для `Failed` с
+  `retryable: true`, иначе `not_retryable`.
+- `listHistory`: все поля `HistoryQueryDto` необязательны (`limit` по умолчанию 50, максимум
+  500; `offset` 0; фильтры `provider`, `state`, `action`, `text`, `batch_id`). Сортировка —
+  новые сначала.
+- `updateSettings` принимает **полный** `SettingsDto` (включая `schema_version: 1`; удобно
+  взять текущий из `getSettings()`/`appSnapshot().settings` и изменить нужные поля).
+  Ошибка валидации → `invalid_request`, настройки не меняются.
+
+### Формы запросов
+
+```jsonc
+// SearchRequestDto
+{ "provider": "fake",
+  "query": { "text": "git", "sources": null, "limit": 50, "exact_id": false } }
+
+// SubmitRequestDto — install / uninstall / upgrade: internally tagged by "action"
+{ "action": "install",
+  "package": { "provider": "fake", "id": "7zip.7zip", "source": null },
+  "version": null, "scope": "any", "mode": "default", "install_location": null,
+  "accept_package_agreements": false, "skip_dependencies": false }
+{ "action": "uninstall", "package": { … }, "scope": "any", "mode": "default" }
+{ "action": "upgrade", "package": { … }, "version": null, "scope": "any", "mode": "default",
+  "accept_package_agreements": false, "skip_dependencies": false }
+{ "action": "upgrade_all", "provider": "fake", "targets": null }   // targets может отсутствовать
+```
+
+`scope`: `any | user | machine`; `mode`: `default | silent | interactive`.
+`upgrade_all` с `targets: null` обновляет все доступные апгрейды провайдера и создаёт батч
+(`SubmitResultDto.batch != null`); `targets` — опциональное подмножество `PackageRefDto[]`.
+
+### Ключевые DTO
+
+- `PackageRefDto { provider: string; id: string; source?: string | null }`.
+- `JobStateDto`: `"queued" | "waiting_for_elevation" | "running" | "cancelling" | "succeeded" |
+  "failed" | "cancelled" | { interrupted: { reason: "app_restart" | "app_exit" | "helper_lost" } }`.
+- `ProviderStatusDto` — тег `state`: `{ state: "checking" }`,
+  `{ state: "ready", id, name, version, cli_available } & ProviderInfoDto`,
+  `{ state: "degraded", reason, details? }`, `{ state: "unavailable", reason, details? }`.
+- `JobSnapshotDto`: `id`, `batch_id?`, `provider`, `action`, `target?`, `title`, `state`,
+  `progress { phase?, fraction?, bytes?, total?, message?, updated_at }`, `execution`
+  (`"local" | "elevated"`), `revision`, `created_at`, `started_at?`, `finished_at?`, `error?`,
+  `outcome?`. `JobErrorDto { code, message, retryable, details? }` (у прерванных job'ов
+  `code = "interrupted.app_exit"` и т.п.).
+- `BatchSnapshotDto`: `id`, `kind: "upgrade_all"`, `provider`, `job_ids`, `state`
+  (`queued | running | completed | completed_with_errors | cancelled`), `total`, `done`,
+  `succeeded`, `failed`, `cancelled`, `created_at`, `finished_at?`, `revision`.
+- `ProviderSnapshotDto { id, status: ProviderStatusDto, capabilities: CapabilitiesDto }`.
+- `HistoryPageDto { items: JobSnapshotDto[], total: number }`.
+- `SettingsDto { schema_version, install, ui, history, advanced }` — поля 1:1 с
+  `wingui_runtime::Settings`.
+- ID (`JobId`/`BatchId`) — строки UUID; `provider` — строка (`"fake"` в текущем режиме);
+  версии — непрозрачные строки; временные метки — RFC 3339 UTC (`...Z`).
+- `Option`-поля в JSON всегда присутствуют как `null` (или отсутствуют во входных DTO, где
+  есть serde-default); в TS они объявлены как `field?: T | null`.
+- `u64`/`usize` (`seq`, `revision`, `bytes`, `total`, `HistoryPageDto.total`) в TS — `number`
+  (JSON-транспорт не имеет bigint; значения заведомо < 2^53). Экспорт включён опцией
+  tauri-specta `dangerously_cast_bigints_to_number()`.
+
+## 4. `ApiError` и коды
+
+```ts
+type ApiError = {
+  code: string;          // стабильный машинный код, не локализуется
+  message: string;       // английская диагностика (логи/тултипы), НЕ парсить
+  retryable: boolean;    // повтор того же вызова может помочь без действий пользователя
+  details?: Value | null; // структурированные детали (для ошибок провайдера — сериализованный ProviderError)
+};
+```
+
+Конвертация — одна: `impl From<AppError> for ApiError` (`code = AppError::code()`,
+`retryable = AppError::is_retryable()`, `details = AppError::details()`).
+
+Коды `AppError` (провайдерские): `unavailable`, `unsupported`, `not_found`,
+`already_installed`, `agreements_required`, `requires_elevation`, `blocked_by_policy`,
+`no_applicable_installer`, `no_applicable_upgrade`, `download_failed`, `installer_failed`,
+`cancelled`, `timeout`, `protocol_error`, `invalid_request`, `conflict`.
+Коды `AppError` (runtime): `job_not_found`, `batch_not_found`, `provider_not_found`, `conflict`,
+`invalid_request`, `no_upgrades`, `not_retryable`, `storage_error`, `io_error`,
+`serialization_error`, `unsupported`, `shutdown`.
+Коды Tauri-слоя: `invalid_request` (некорректный UUID/несогласованные аргументы до вызова
+runtime), `window_unavailable` (нет окна `main`), `window_error` (ошибка `show`/`set_focus`).
+
+`retryable: true` — только у `download_failed`, `timeout`, `protocol_error`, `conflict`
+(провайдерские); `requires_elevation` — **не** retryable (UI предлагает действие «Повторить от
+имени администратора», T4).
+
+Примеры `details`:
+
+```jsonc
+// code = "installer_failed"
+{ "installer_failed": { "hresult": -2147024894, "exit_code": 1603, "message": "msi failed" } }
+// code = "requires_elevation"
+{ "requires_elevation": { "package": { "provider": "winget", "id": "Git.Git", "source": "winget" } } }
+// code = "not_found"
+{ "not_found": { "package": { "provider": "fake", "id": "Nope.Nope", "source": null } } }
+```
+
+## 5. Сгенерированные биндинги (`apps/desktop/src/bindings.ts`)
+
+- Генерируются `tauri-specta` 2.0.0 из `build_specta_builder()` в `src/lib.rs`.
+- Режим ошибок — `ErrorHandlingMode::Result`: каждая команда возвращает
+  `Promise<{ status: "ok"; data: T } | { status: "error"; error: ApiError }>`, а не бросает
+  `ApiError`. Исключения (reject) возможны только для инфраструктурных сбоев (например,
+  несериализуемые аргументы вызова); в `typedError` они пробрасываются как `Error`.
+  Рекомендуемый хелпер в `lib/ipc.ts` (T1.4):
+
+  ```ts
+  import { commands } from "../bindings";
+  export type ApiResult<T> = { status: "ok"; data: T } | { status: "error"; error: ApiError };
+
+  export async function call<T>(p: Promise<ApiResult<T>>): Promise<T> {
+    const r = await p;
+    if (r.status === "error") throw r.error; // или вернуть discriminated union в UI-слой
+    return r.data;
+  }
+  ```
+
+- `export const commands` — команды (`uiReady`, `appSnapshot`, …); каждый вызов принимает
+  последним необязательный `options?: InvokeOptions`.
+- `export const events = { appEvent: makeEvent<EventEnvelopeDto, EventEnvelopeDto>("app://event") }`
+  — `events.appEvent.listen(cb)` / `once(cb)`; `cb` получает Tauri `Event` с `payload`.
+- `export const tauriEvents` — встроенные события Tauri (можно не использовать).
+- Типы: по одному `export type X` на DTO (фазы serde отключены — `disable_serde_phases()`),
+  плюс `Value` для `serde_json::Value`, `ApiError`, `AppEventDto`, `EventEnvelopeDto`,
+  `Value` и рантайм `typedError`/`makeEvent` в хвосте файла.
+- Перегенерация после изменения команд/событий/DTO:
+
+  ```powershell
+  cargo test -p wingui-desktop export_bindings
+  ```
+
+  Тест `export_bindings_file` одновременно перезаписывает `apps/desktop/src/bindings.ts`
+  (только при изменениях) и проверяет наличие всех имён команд, `app://event` и ключевых типов.
+  Для генерации нужен существующий каталог `apps/desktop/dist/` (сейчас там placeholder
+  `index.html`, каталог в `.gitignore`; T1.4 заменит его настоящей сборкой Vite).
+
+## 6. Tauri-конфигурация, окно, безопасность
+
+- `tauri.conf.json` (schema v2): `productName: "wingui"`, identifier `com.wingui.desktop`,
+  version `0.1.0`; `devUrl: "http://localhost:1420"`, `frontendDist: "../dist"`,
+  `beforeDevCommand: "npm run dev"`, `beforeBuildCommand: "npm run build"`.
+- Окно `main`: 1280×820 (min 1000×680), `center`, `resizable`, **`visible: false`** — показывается
+  командой `ui_ready` (show + unminimize + set_focus) или fallback-таймером через 3 с.
+- `bundle.active = false` (установщик — T6.1); `icons/icon.ico` — временная заглушка
+  (сгенерирована для T1.3, брендинг — T6.1).
+- Capabilities: `capabilities/default.json` — только окно `main` и `["core:default"]`
+  (включает `core:event:default`: listen/unlisten/emit/emit-to). Никаких shell/fs/dialog/opener/
+  updater плагинов нет; все привилегированные операции — через типизированные команды.
+- CSP (production): `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+  img-src 'self' data: asset: http://asset.localhost; connect-src ipc: http://ipc.localhost`.
+  Tauri сам добавляет nonce/хэши для своих инжектируемых скриптов. Инлайн-скриптов в
+  production-сборке быть не должно (Vite собирает внешние module-скрипты).
+- `devCsp` (для `tauri dev`): то же + `'unsafe-inline'` в `script-src` и
+  `http://localhost:1420 ws://localhost:1420` в `connect-src`. При `tauri dev` WebView грузит
+  страницу с Vite-сервера (`devUrl`), и CSP-инъекция Tauri применяется только к ассетам,
+  отдаваемым самим Tauri; если Vite/React Refresh всё же упрётся в CSP — ослаблять **только
+  `devCsp`**, production `csp` не трогать. Это пункт проверки T1.4.
+- `withGlobalTauri: false` — `window.__TAURI__` не инжектится, используется только импорт
+  `@tauri-apps/api` из биндингов.
+
+## 7. Переменные окружения и режимы
+
+| Переменная | Значение | Поведение |
+|---|---|---|
+| `WINGUI_FAKE_PROVIDER` | не задана / любое, кроме `0`/`false`/`off`/`no` | **режим по умолчанию**: `FakeProvider::demo()` с задержками (см. ниже), id провайдера `fake` |
+| `WINGUI_FAKE_PROVIDER` | `0`, `false`, `off`, `no` (без учёта регистра) | сервис **без провайдеров** (`RuntimeMode::NoProviders`); реальный winget подключится в T2.2 |
+| `WINGUI_DATA_DIR` | путь | переопределяет каталог данных (иначе `%LOCALAPPDATA%\com.wingui.desktop` — `app_local_data_dir()`) |
+| `WINGUI_LOG` | строка фильтра tracing (напр. `info`, `debug`, `wingui_desktop_lib=trace`) | если не задана — `RUST_LOG`, иначе `info` |
+
+В каталоге данных runtime хранит `settings.json`, `jobs.sqlite3` (SQLite WAL) и `logs/jobs/`.
+
+Fake-режим (для разработки и T1.4): демо-каталог `Git.Git`, `Mozilla.Firefox`,
+`Microsoft.VisualStudioCode`, `7zip.7zip`, `Notepad++.Notepad++`; установлены `Git.Git 2.46.0`
+(апгрейд до `2.47.1`), `Mozilla.Firefox 133.0` (апгрейд до `134.0`),
+`Microsoft.VisualStudioCode 1.96.0` (актуальная). Тайминги Tauri-режима
+(`src/bootstrap.rs`): задержка старта мутации 250 мс, шаг прогресса 50 мс (итого ~0.7 с на
+job), коалесинг прогресса 50 мс, debounce refresh 250 мс. Юнит/интеграционные тесты используют
+собственный быстрый сервис без задержек.
+
+## 8. Заметки для T2.2 (переключение на реальный winget)
+
+- Точка подключения провайдера — `bootstrap::create_service` и `bootstrap::resolve_runtime_mode`
+  (`RuntimeMode::Fake` / `NoProviders`); после T2.2 режим по умолчанию должен регистрировать
+  `WingetProvider`, а `WINGUI_FAKE_PROVIDER=1` — включать fake (семантику env можно сохранить
+  или инвертировать; фронтенд от этого не зависит, он берёт id провайдера из
+  `app_snapshot().providers`).
+- `wingui-testkit` сейчас обычная зависимость `wingui-desktop` (нужна для `FakeProvider` в
+  runtime-режиме); после T2.2 её стоит убрать из release-сборки (feature или dev-only).
+- Команды/события/DTO уже провайдер-агностичны: `provider` передаётся строкой в запросах
+  поиска/деталей/списков/`upgrade_all`; хардкода `"winget"` в UI не требуется.
