@@ -273,7 +273,7 @@ async fn default_install_uninstall_upgrade_mutations() {
     ));
     // Invalid request is rejected before doing anything.
     let c = make_ctx();
-    let bad = InstallRequest::new(PackageRef::new(fake.id().clone(), "bad id"));
+    let bad = InstallRequest::new(PackageRef::new(fake.id().clone(), "bad\nid"));
     assert!(matches!(
         fake.install(c.ctx.clone(), bad).await,
         Err(ProviderError::InvalidRequest(_))

@@ -4336,6 +4336,7 @@ dependencies = [
  "wingui-core",
  "wingui-runtime",
  "wingui-testkit",
+ "wingui-winget",
 ]
 
 [[package]]

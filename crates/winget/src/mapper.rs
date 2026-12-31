@@ -1307,9 +1307,9 @@ mod tests {
 
     #[test]
     fn installed_arp_style_ids_pass_through_unchanged() {
-        // winget's installed catalog reports uncorrelated entries with ARP ids that do
-        // not satisfy PackageRef::validate(); they are passed through so the Installed
-        // list is complete (see the T2.1 report).
+        // winget's installed catalog reports uncorrelated entries with ARP ids; since
+        // T2.2 such ids (backslashes, spaces, braces) satisfy PackageRef::validate() and
+        // are passed through so the Installed list is complete.
         let mut hit = installed_hit();
         hit.id = "ARP\\Machine\\X64\\FabFilter Micro_is1".to_owned();
         hit.source_name = None;
@@ -1319,7 +1319,7 @@ mod tests {
             installed.package.id,
             "ARP\\Machine\\X64\\FabFilter Micro_is1"
         );
-        assert!(installed.package.validate().is_err());
+        assert!(installed.package.validate().is_ok());
     }
 
     #[test]

@@ -178,7 +178,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 - **Проверка:** unit-тесты; gated-тесты с реальным winget; `cargo run -p winget-poc`.
 - **Выход:** провайдер готов для runtime.
 
-### T2.2. Runtime: реальный провайдер, кэши, онбординг — `[~]`
+### T2.2. Runtime: реальный провайдер, кэши, онбординг — `[x]`
 - **Зависимости:** T1.2, T2.1.
 - **Задача:** `ProviderRegistry`: winget включается по умолчанию, FakeProvider — по
   флагу. Асинхронный health check после старта, `ProviderStatusChanged`, `QueryService`
@@ -274,7 +274,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   `cargo build -p wingui-helper`, clippy/fmt.
 - **Выход:** helper собирается и готов к UAC-запуску.
 
-### T4.2. Runtime: ElevationBroker и маршрутизация machine-операций — `[ ]`
+### T4.2. Runtime: ElevationBroker и маршрутизация machine-операций — `[~]`
 - **Зависимости:** T3.2, T4.1.
 - **Задача:** `ElevationBroker` (запуск helper, подключение, handshake, heartbeat,
   idle shutdown, повтор при падении), выбор lane по scope (таблица `architecture.md` §7),
@@ -384,4 +384,5 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 | 2026-12-31 | T3.2 | runtime settings-aware UpgradeAll, DataChanged(History), JobError tests; 109 tests passed + live AppService+WingetProvider (Ready 1.30.320, search 5, details 81 версий, installed 272/83 ARP, upgrades 33); clippy/fmt ok | fcef57a |
 | 2026-12-31 | T1.4 | frontend shell: typecheck/lint/build ok; 12 файлов / 66 тестов; dist собран; desktop cargo tests 28 ok | eecc0e2 |
 | 2026-12-31 | T1.5 | smoke: окно открывается, UI рендерится (скриншоты dev и embedded), provider Ready, бейдж обновлений 2, `ui_ready` вызывается, закрытие graceful (exit 0); исправлен devUrl/Vite host на 127.0.0.1 (Vite слушал ::1 → ERR_CONNECTION_REFUSED) | 05d68c1 |
-| 2026-12-31 | T4.1 | helper: 95 тестов (proto 29, platform-win 23, helper 43) passed; DACL/SID/impersonation/name-check; реальные мутации через WingetProvider в сервере (FakeProvider в тестах); WinMD и манифест на месте; clippy/fmt ok; UAC-смоук manual (T4.4) | см. `feat(helper-real)` |
+| 2026-12-31 | T4.1 | helper: 95 тестов (proto 29, platform-win 23, helper 43) passed; DACL/SID/impersonation/name-check; реальные мутации через WingetProvider в сервере (FakeProvider в тестах); WinMD и манифест на месте; clippy/fmt ok; UAC-смоук manual (T4.4) | 5f096a4 |
+| 2026-12-31 | T2.2 | desktop default → WingetProvider (fake по WINGUI_FAKE_PROVIDER=1); WinMD копируется рядом с wingui.exe (debug/release); ARP-id валидны (272 installed, 0 fail validate); live runtime+desktop tests ok (Ready 1.30.320, installed 272, upgrades 33, details ARP → not_found); core/winget/runtime/testkit/desktop tests + clippy/fmt ok; frontend 66 tests ok | см. `feat(winget-default)` |

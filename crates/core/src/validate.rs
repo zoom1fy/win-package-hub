@@ -34,7 +34,7 @@ fn first_control_char(value: &str) -> Option<char> {
     value.chars().find(|c| c.is_control())
 }
 
-fn is_id_char(c: char) -> bool {
+fn is_provider_id_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+')
 }
 
@@ -42,7 +42,8 @@ fn is_source_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
 }
 
-pub(crate) fn validate_id(field: &str, value: &str) -> Result<(), ProviderError> {
+/// Provider identifiers are runtime-chosen names: strict ASCII allowlist.
+pub(crate) fn validate_provider_id(field: &str, value: &str) -> Result<(), ProviderError> {
     if value.is_empty() {
         return Err(invalid(format!("{field} must not be empty")));
     }
@@ -51,9 +52,42 @@ pub(crate) fn validate_id(field: &str, value: &str) -> Result<(), ProviderError>
             "{field} must be at most {MAX_ID_LEN} characters long"
         )));
     }
-    if let Some(bad) = value.chars().find(|c| !is_id_char(*c)) {
+    if let Some(bad) = value.chars().find(|c| !is_provider_id_char(*c)) {
         return Err(invalid(format!(
             "{field} contains invalid character {bad:?}: only ASCII letters, digits and '.', '_', '-', '+' are allowed"
+        )));
+    }
+    Ok(())
+}
+
+/// Package identifiers are opaque provider strings.
+///
+/// winget mixes catalog ids (`Publisher.Package`) with the ARP/MSIX ids of installed
+/// packages (`ARP\Machine\X64\App Name_is1`, `ARP\Machine\X64\{GUID}`, `MSIX\...`), which may
+/// contain inner spaces, backslashes, braces and non-ASCII letters. An id is never a path and
+/// is never interpreted by a shell: it is handed verbatim to COM calls or as a single element
+/// of a CLI argument vector, so any printable Unicode scalar value is accepted.
+///
+/// Rejected: empty ids, leading/trailing whitespace, control characters (C0/C1, including
+/// NUL, TAB, CR, LF and DEL) and ids longer than [`MAX_ID_LEN`] characters.
+pub(crate) fn validate_package_id(field: &str, value: &str) -> Result<(), ProviderError> {
+    if value.is_empty() {
+        return Err(invalid(format!("{field} must not be empty")));
+    }
+    if value.trim() != value {
+        return Err(invalid(format!(
+            "{field} must not have leading or trailing whitespace"
+        )));
+    }
+    if char_len(value) > MAX_ID_LEN {
+        return Err(invalid(format!(
+            "{field} must be at most {MAX_ID_LEN} characters long"
+        )));
+    }
+    if let Some(bad) = first_control_char(value) {
+        return Err(invalid(format!(
+            "{field} contains control character U+{:04X}",
+            bad as u32
         )));
     }
     Ok(())

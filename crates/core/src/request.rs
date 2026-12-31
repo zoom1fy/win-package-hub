@@ -428,7 +428,7 @@ mod tests {
     fn install_request_validation_rejects_bad_input() {
         let mut request = InstallRequest::new(PackageRef::new(
             ProviderId::new("winget").unwrap(),
-            "bad id",
+            "bad\nid",
         ));
         assert!(matches!(
             request.validate(),
@@ -500,7 +500,7 @@ mod tests {
         assert!(serde_json::from_value::<InstallRequest>(value).is_err());
 
         let mut value = serde_json::to_value(InstallRequest::new(package())).unwrap();
-        value["package"]["id"] = serde_json::json!("bad id");
+        value["package"]["id"] = serde_json::json!("bad\nid");
         assert!(serde_json::from_value::<InstallRequest>(value).is_err());
     }
 

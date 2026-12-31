@@ -710,7 +710,7 @@ async fn cancel_job_and_cancel_batch_commands() {
     let bad_package = commands::submit_job_impl(
         &env.svc,
         SubmitRequestDto::Install(InstallRequestDto {
-            package: package_ref("fake", "bad id with spaces"),
+            package: package_ref("fake", "bad\nid"),
             version: None,
             scope: InstallScopeDto::Any,
             mode: InstallModeDto::Default,

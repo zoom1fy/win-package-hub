@@ -71,7 +71,10 @@ COM- и Tauri-типов; `desktop/src-tauri` — тонкий адаптер.
 
 ## 4. Доменная модель (`core`)
 
-- `PackageRef { provider, id, source }`, `Version(String)` (не semver).
+- `PackageRef { provider, id, source }`, `Version(String)` (не semver). `id` — непрозрачная
+  строка провайдера: каталог `Publisher.Package` или ARP/MSIX-id установленного пакета
+  (внутренние пробелы, `\`, `{}`, не-ASCII допустимы; пустой id, ведущие/завершающие
+  пробелы, управляющие символы и длина > 256 — нет); `provider`/`source` — строгий ASCII.
 - `InstallRequest { package, version, scope, mode, install_location,
   accept_package_agreements, skip_dependencies }`.
 - `InstalledPackage`, `UpgradeCandidate`, `PackageSummary`, `PackageDetails`.
@@ -309,6 +312,10 @@ installer-лог — в файл; телеметрии по умолчанию �
   `tauri build` NSIS.
 - Установка per-machine в `%ProgramFiles%\wingui\`, Authenticode-подпись exe/установщика,
   `tauri-plugin-updater` с подписанным манифестом; WebView2 bootstrapper.
+- Рядом с `wingui.exe` и `wingui-helper.exe` установщик кладёт
+  `Microsoft.Management.Deployment.winmd` (COM Metadata-Based Marshaling для winget; без него
+  активация падает с `0x80073D54` / `winmd_missing`). В дереве сборки его копирует
+  `apps/desktop/src-tauri/build.rs` (и `apps/winget-poc/build.rs`) в `target/<profile>/`.
 - Helper protocol/app version проверяются в handshake.
 
 ## 14. Открытые вопросы (закрываются PoC)
