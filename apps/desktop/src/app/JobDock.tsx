@@ -3,6 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { Button } from "../components/Button";
 import { ProgressBar } from "../components/ProgressBar";
 import { Spinner } from "../components/Spinner";
+import { cx } from "../lib/cx";
 import { formatPercent } from "../lib/format";
 import { useT } from "../lib/i18n";
 import { selectActiveJobs, useJobsStore } from "../stores/jobs";
@@ -15,10 +16,19 @@ export function JobDock() {
 
   if (activeJobs.length === 0) return null;
   const current =
-    activeJobs.find((job) => job.state === "running" || job.state === "cancelling") ?? activeJobs[0];
+    activeJobs.find((job) => job.state === "running" || job.state === "cancelling") ??
+    activeJobs.find((job) => job.state === "waiting_for_elevation") ??
+    activeJobs[0];
   if (!current) return null;
+  const waiting = current.state === "waiting_for_elevation";
+  const cancelling = current.state === "cancelling";
   const fraction = current.progress.fraction ?? null;
   const percent = fraction != null ? ` · ${formatPercent(fraction)}` : "";
+  const statusText = waiting
+    ? t("dock.waitingForElevation")
+    : cancelling
+      ? t("job.state.cancelling")
+      : null;
 
   return (
     <div className="job-dock" role="region" aria-label={t("nav.activity")}>
@@ -28,6 +38,11 @@ export function JobDock() {
         <span className="job-dock__divider" aria-hidden="true">
           ·
         </span>
+        {statusText ? (
+          <span className={cx("job-dock__status", waiting && "job-dock__status--waiting")}>
+            {statusText}
+          </span>
+        ) : null}
         <span className="job-dock__title">
           {current.title}
           {percent}
@@ -36,7 +51,7 @@ export function JobDock() {
       <div className="job-dock__progress">
         <ProgressBar
           value={fraction}
-          tone={current.state === "cancelling" ? "warning" : "accent"}
+          tone={cancelling || waiting ? "warning" : "accent"}
           label={current.title}
         />
       </div>

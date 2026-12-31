@@ -34,6 +34,8 @@ export interface UiState {
   expandedLogJobId: string | null;
   /** History row expanded to show details. */
   expandedHistoryJobId: string | null;
+  /** `helper_lost` job ids whose global warning banner was dismissed. */
+  dismissedHelperLostJobIds: string[];
 
   pushToast: (input: PushToastInput) => string;
   dismissToast: (id: string) => void;
@@ -43,6 +45,7 @@ export interface UiState {
   openLog: (jobId: string) => void;
   closeLog: () => void;
   setExpandedHistoryJobId: (jobId: string | null) => void;
+  dismissHelperLostBanner: (jobId: string) => void;
   reset: () => void;
 }
 
@@ -54,6 +57,7 @@ const DATA_DEFAULTS = {
   activityTab: "active" as ActivityTab,
   expandedLogJobId: null as string | null,
   expandedHistoryJobId: null as string | null,
+  dismissedHelperLostJobIds: [] as string[],
 };
 
 export const useUiStore = create<UiState>((set) => ({
@@ -84,6 +88,13 @@ export const useUiStore = create<UiState>((set) => ({
   openLog: (jobId) => set({ expandedLogJobId: jobId }),
   closeLog: () => set({ expandedLogJobId: null }),
   setExpandedHistoryJobId: (expandedHistoryJobId) => set({ expandedHistoryJobId }),
+
+  dismissHelperLostBanner: (jobId) =>
+    set((state) =>
+      state.dismissedHelperLostJobIds.includes(jobId)
+        ? state
+        : { dismissedHelperLostJobIds: [...state.dismissedHelperLostJobIds, jobId] },
+    ),
 
   reset: () => set({ ...DATA_DEFAULTS }),
 }));

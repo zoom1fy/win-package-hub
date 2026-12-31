@@ -15,6 +15,7 @@ import {
   selectProviders,
   useSessionStore,
 } from "../../stores/session";
+import { HelperCard } from "./HelperCard";
 
 const CAPABILITY_KEYS: ReadonlyArray<{ key: keyof CapabilitiesDto; labelKey: Parameters<Translator>[0] }> = [
   { key: "search", labelKey: "sources.cap.search" },
@@ -204,6 +205,8 @@ export function SourcesPage() {
           ))}
         </div>
       )}
+
+      <HelperCard />
     </div>
   );
 }

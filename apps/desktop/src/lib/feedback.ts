@@ -67,6 +67,22 @@ export function settle<T>(
   );
 }
 
+/**
+ * Error toast for helper stop/restart actions: `conflict` means an elevated job is
+ * still running and gets a dedicated explanation; everything else is mapped generically.
+ */
+export function toastHelperActionError(error: unknown, action: "stop" | "restart"): void {
+  const info = describeError(error);
+  if (info.code === "conflict") {
+    toastError(
+      error,
+      t(action === "stop" ? "helper.action.stopConflict" : "helper.action.restartConflict"),
+    );
+    return;
+  }
+  toastError(error, t("helper.action.error"));
+}
+
 export function toastError(error: unknown, fallbackTitle?: string): void {
   const info = describeError(error);
   const title = fallbackTitle ?? info.title;

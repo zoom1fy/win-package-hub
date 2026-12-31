@@ -3,8 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../../lib/ipc";
 import { useJobsStore } from "../../stores/jobs";
+import { useSessionStore } from "../../stores/session";
 import { useUiStore } from "../../stores/ui";
-import { makeJob, makeSubmitResult } from "../../test/fixtures";
+import { fakeRef, makeJob, makeSettings, makeSnapshot, makeSubmitResult } from "../../test/fixtures";
 import { renderWithProviders } from "../../test/render";
 import { JobCard } from "./JobCard";
 
@@ -118,6 +119,252 @@ describe("JobCard", () => {
     expect(progressbar).not.toHaveAttribute("aria-valuenow");
     expect(progressbar.className).toContain("progress--indeterminate");
     expect(screen.getByRole("button", { name: "Отменить" })).toBeInTheDocument();
+  });
+
+  it("offers an elevated retry for a local requires_elevation failure and submits a machine job", async () => {
+    const user = userEvent.setup();
+    const settings = makeSettings();
+    settings.install.default_mode = "silent";
+    settings.install.accept_package_agreements = true;
+    settings.install.skip_dependencies = true;
+    useSessionStore.getState().hydrateFromSnapshot(makeSnapshot({ settings }));
+
+    const target = fakeRef("Git.Git", "winget", "winget");
+    const job = makeJob({
+      id: "job-elevate",
+      action: "install",
+      state: "failed",
+      execution: "local",
+      target,
+      error: { code: "requires_elevation", message: "requires admin", retryable: false },
+    });
+    const elevatedJob = makeJob({
+      id: "job-elevated",
+      action: "install",
+      state: "queued",
+      execution: "elevated",
+      target,
+    });
+    const submitSpy = vi
+      .spyOn(api, "submitJob")
+      .mockResolvedValue(makeSubmitResult({ job: elevatedJob }));
+    const retrySpy = vi.spyOn(api, "retryJob");
+
+    renderWithProviders(<JobCard job={job} />, { withRouter: false });
+
+    expect(screen.getByText("Нужны права администратора")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Повторить" })).not.toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Повторить от имени администратора" });
+    expect(button).toHaveAttribute("title", expect.stringContaining("текущие настройки по умолчанию"));
+
+    await user.click(button);
+    await waitFor(() => expect(submitSpy).toHaveBeenCalledTimes(1));
+    expect(retrySpy).not.toHaveBeenCalled();
+    expect(submitSpy).toHaveBeenCalledWith({
+      action: "install",
+      package: target,
+      version: null,
+      scope: "machine",
+      mode: "silent",
+      install_location: null,
+      accept_package_agreements: true,
+      skip_dependencies: true,
+    });
+    await waitFor(() => expect(useJobsStore.getState().jobsById["job-elevated"]).toEqual(elevatedJob));
+    expect(useUiStore.getState().toasts.at(-1)).toMatchObject({
+      kind: "success",
+      title: "Операция отправлена с правами администратора",
+    });
+  });
+
+  it("shows a conflict toast when the elevated retry is rejected", async () => {
+    const user = userEvent.setup();
+    const job = makeJob({
+      id: "job-elevate-conflict",
+      state: "failed",
+      execution: "local",
+      error: { code: "requires_elevation", message: "requires admin", retryable: false },
+    });
+    vi.spyOn(api, "submitJob").mockRejectedValue({
+      code: "conflict",
+      message: "already running",
+      retryable: false,
+    });
+
+    renderWithProviders(<JobCard job={job} />, { withRouter: false });
+    await user.click(screen.getByRole("button", { name: "Повторить от имени администратора" }));
+
+    await waitFor(() =>
+      expect(useUiStore.getState().toasts.at(-1)).toMatchObject({ kind: "error" }),
+    );
+    expect(useUiStore.getState().toasts.at(-1)?.description).toContain("conflict");
+    expect(useUiStore.getState().toasts.at(-1)?.description).toMatch(/Конфликт/);
+  });
+
+  it("does not offer an elevated retry when a job without target fails with requires_elevation", () => {
+    const job = makeJob({
+      id: "job-elevate-no-target",
+      state: "failed",
+      execution: "local",
+      target: null,
+      error: { code: "requires_elevation", message: "requires admin", retryable: false },
+    });
+    renderWithProviders(<JobCard job={job} />, { withRouter: false });
+    expect(
+      screen.queryByRole("button", { name: "Повторить от имени администратора" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Повторить" })).not.toBeInTheDocument();
+  });
+
+  it("explains requires_elevation on an elevated job without offering a retry button", () => {
+    const job = makeJob({
+      id: "job-elevated-requires",
+      state: "failed",
+      execution: "elevated",
+      error: { code: "requires_elevation", message: "requires admin", retryable: false },
+    });
+    renderWithProviders(<JobCard job={job} />, { withRouter: false });
+
+    expect(screen.getByText("Нужны права администратора")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Операция уже выполнялась с правами администратора/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Повторить от имени администратора" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Повторить с правами администратора" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Повторить" })).not.toBeInTheDocument();
+  });
+
+  it("offers a machine-scope retry when UAC was declined for an elevated job", async () => {
+    const user = userEvent.setup();
+    const target = fakeRef("7zip.7zip");
+    const job = makeJob({
+      id: "job-uac-declined",
+      action: "install",
+      state: "failed",
+      execution: "elevated",
+      target,
+      error: { code: "helper_uac_declined", message: "UAC declined", retryable: false },
+    });
+    const submitSpy = vi
+      .spyOn(api, "submitJob")
+      .mockResolvedValue(makeSubmitResult({ job: makeJob({ id: "job-again", execution: "elevated" }) }));
+
+    renderWithProviders(<JobCard job={job} />, { withRouter: false });
+    expect(screen.getByText("Подтверждение UAC отклонено")).toBeInTheDocument();
+    expect(screen.getByText(/Запрос UAC был отклонён/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Повторить" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Повторить с правами администратора" }));
+    await waitFor(() => expect(submitSpy).toHaveBeenCalledTimes(1));
+    expect(submitSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "install", package: target, scope: "machine", version: null }),
+    );
+  });
+
+  it("keeps the regular retry for retryable elevated helper failures", async () => {
+    const user = userEvent.setup();
+    const job = makeJob({
+      id: "job-helper-timeout",
+      state: "failed",
+      execution: "elevated",
+      error: { code: "helper_connect_timeout", message: "timed out waiting for helper", retryable: true },
+    });
+    const retried = makeJob({ id: "job-retried-helper", execution: "elevated", state: "queued" });
+    const retrySpy = vi
+      .spyOn(api, "retryJob")
+      .mockResolvedValue(makeSubmitResult({ job: retried }));
+    const submitSpy = vi.spyOn(api, "submitJob");
+
+    renderWithProviders(<JobCard job={job} />, { withRouter: false });
+    expect(screen.getByText("Помощник не ответил вовремя")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Повторить с правами администратора" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Повторить" }));
+    await waitFor(() => expect(retrySpy).toHaveBeenCalledWith("job-helper-timeout"));
+    expect(submitSpy).not.toHaveBeenCalled();
+  });
+
+  it("explains helper_lost, hides retry and refreshes installed/upgrades on demand", async () => {
+    const user = userEvent.setup();
+    useSessionStore.getState().hydrateFromSnapshot(makeSnapshot());
+    const job = makeJob({
+      id: "job-lost",
+      state: { interrupted: { reason: "helper_lost" } },
+      execution: "elevated",
+      revision: 5,
+      error: {
+        code: "interrupted.helper_lost",
+        message: "helper pipe closed",
+        retryable: false,
+      },
+    });
+    vi.spyOn(api, "listInstalled").mockResolvedValue([]);
+    vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+
+    renderWithProviders(<JobCard job={job} />, { withRouter: false });
+
+    const alert = screen.getByRole("alert");
+    expect(within(alert).getByText("Задача прервана")).toBeInTheDocument();
+    expect(within(alert).getByText("interrupted.helper_lost")).toBeInTheDocument();
+    expect(within(alert).getByText(/Связь с помощником .*повышенными правами потеряна/)).toBeInTheDocument();
+    expect(within(alert).getByText("Операция могла прерваться — проверьте установленные пакеты.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Повторить" })).not.toBeInTheDocument();
+    expect(screen.getByText("Прервано")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Проверить установленные" }));
+    await waitFor(() =>
+      expect(api.listInstalled).toHaveBeenCalledWith({ provider: "fake", force: true }),
+    );
+    expect(api.listUpgrades).toHaveBeenCalledWith({ provider: "fake", force: true });
+    await waitFor(() =>
+      expect(useUiStore.getState().toasts.at(-1)).toMatchObject({
+        kind: "success",
+        title: "Списки установленных пакетов и обновлений обновлены",
+      }),
+    );
+  });
+
+  it("renders waiting_for_elevation with UAC hint, spinner, indeterminate progress and cancel", async () => {
+    const user = userEvent.setup();
+    const job = makeJob({
+      id: "job-waiting",
+      state: "waiting_for_elevation",
+      execution: "elevated",
+      revision: 2,
+    });
+    const cancelling = makeJob({
+      id: "job-waiting",
+      state: "cancelling",
+      execution: "elevated",
+      revision: 3,
+    });
+    const cancelSpy = vi.spyOn(api, "cancelJob").mockResolvedValue(cancelling);
+
+    renderWithProviders(<JobCard job={job} />, { withRouter: false });
+
+    expect(screen.getByText("Ожидает подтверждения прав")).toBeInTheDocument();
+    const badge = screen.getByText("Ожидает подтверждения прав").closest(".badge");
+    expect(badge?.querySelector(".spinner")).not.toBeNull();
+    expect(
+      screen.getByText(/Подтвердите запрос контроля учётных записей \(UAC\) в появившемся окне/),
+    ).toBeInTheDocument();
+    const progressbar = screen.getByRole("progressbar");
+    expect(progressbar).not.toHaveAttribute("aria-valuenow");
+    expect(progressbar.className).toContain("progress--indeterminate");
+    expect(progressbar.className).toContain("progress--warning");
+
+    const cancelButton = screen.getByRole("button", { name: "Отменить" });
+    await user.click(cancelButton);
+    await waitFor(() => expect(cancelSpy).toHaveBeenCalledWith("job-waiting"));
+    await waitFor(() =>
+      expect(useJobsStore.getState().jobsById["job-waiting"]?.state).toBe("cancelling"),
+    );
   });
 
   it("opens the log panel on demand and loads the log tail via get_job_log", async () => {

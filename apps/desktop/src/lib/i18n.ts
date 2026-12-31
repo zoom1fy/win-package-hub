@@ -219,6 +219,21 @@ export const ru = {
   "activity.job.collapse": "Свернуть",
   "activity.job.execution.elevated": "С повышенными правами",
   "activity.job.progressUnknown": "Прогресс не сообщается",
+  "activity.job.waitingForElevationHint":
+    "Подтвердите запрос контроля учётных записей (UAC) в появившемся окне. Если окно не появилось — проверьте панель задач.",
+  "activity.job.waitingForElevationShort": "Подтвердите запрос UAC в появившемся окне",
+  "activity.job.requiresElevationElevatedHint":
+    "Операция уже выполнялась с правами администратора. Проверьте политику установки и область (scope) пакета.",
+  "activity.job.helperLostNote": "Операция могла прерваться — проверьте установленные пакеты.",
+  "activity.job.checkInstalled": "Проверить установленные",
+  "activity.elevatedRetry.admin": "Повторить от имени администратора",
+  "activity.elevatedRetry.uacDeclined": "Повторить с правами администратора",
+  "activity.elevatedRetry.hint":
+    "Будет запущен помощник с правами администратора (запрос UAC). Используются текущие настройки по умолчанию; версия — последняя доступная.",
+  "activity.elevatedRetry.success": "Операция отправлена с правами администратора",
+  "activity.elevatedRetry.error": "Не удалось отправить операцию с правами администратора",
+  "activity.refreshLists.success": "Списки установленных пакетов и обновлений обновлены",
+  "activity.refreshLists.error": "Не удалось обновить списки пакетов",
   "activity.history.loadError": "Не удалось загрузить историю задач",
   "activity.history.emptyTitle": "История пуста",
   "activity.history.emptyHint": "Здесь появятся завершённые задачи.",
@@ -234,13 +249,17 @@ export const ru = {
   "activity.history.loadingMore": "Загрузка…",
 
   "job.state.queued": "В очереди",
-  "job.state.waiting_for_elevation": "Ожидает повышения прав",
+  "job.state.waiting_for_elevation": "Ожидает подтверждения прав",
+  "job.state.waiting_for_elevation.hint":
+    "Подтвердите запрос UAC в появившемся окне. Если окно не появилось — проверьте панель задач.",
   "job.state.running": "Выполняется",
   "job.state.cancelling": "Отмена…",
   "job.state.succeeded": "Выполнено",
   "job.state.failed": "Ошибка",
   "job.state.cancelled": "Отменено",
   "job.state.interrupted": "Прервано",
+  "job.state.interrupted.helper_lost":
+    "Связь с помощником потеряна. Операция могла прерваться — проверьте установленные пакеты.",
   "job.phase.preparing": "Подготовка",
   "job.phase.downloading": "Загрузка",
   "job.phase.installing": "Установка",
@@ -285,6 +304,44 @@ export const ru = {
   "sources.versionLabel": "Версия",
   "sources.cliAvailable": "CLI доступен",
   "sources.statusLabel": "Состояние",
+
+  "helper.title": "Помощник повышения прав",
+  "helper.state.inactive": "Не запущен",
+  "helper.state.starting": "Запуск…",
+  "helper.state.active": "Активен",
+  "helper.state.unavailable": "Недоступен",
+  "helper.version": "Версия помощника",
+  "helper.wingetVersion": "Версия winget",
+  "helper.pid": "PID",
+  "helper.inactiveHint":
+    "Помощник не запущен. Он запустится автоматически при первой операции, требующей прав администратора.",
+  "helper.startingHint":
+    "Запуск помощника с правами администратора. Подтвердите запрос контроля учётных записей (UAC) в появившемся окне.",
+  "helper.action.restart": "Перезапустить",
+  "helper.action.stop": "Остановить",
+  "helper.action.stopSuccess": "Помощник остановлен",
+  "helper.action.restartSuccess": "Помощник перезапущен",
+  "helper.action.restartDescription":
+    "Следующая операция с правами администратора снова запросит подтверждение UAC.",
+  "helper.action.stopConflict":
+    "Нельзя остановить помощника, пока выполняется операция с правами администратора",
+  "helper.action.restartConflict":
+    "Нельзя перезапустить помощника, пока выполняется операция с правами администратора",
+  "helper.action.error": "Не удалось выполнить действие с помощником",
+  "helper.action.startingDisabled": "Действия недоступны, пока помощник запускается.",
+  "helper.sidebar.active": "Помощник активен",
+  "helper.sidebar.starting": "Запуск помощника (UAC)…",
+  "helper.sidebar.unavailable": "Помощник недоступен",
+  "helper.sidebar.aria": "Помощник повышения прав: {state}",
+  "helper.lostBanner.title": "Связь с помощником потеряна",
+  "helper.lostBanner.text":
+    "Операция «{title}» могла прерваться — проверьте установленные пакеты.",
+  "helper.lostBanner.refresh": "Обновить списки",
+  "helper.lostBanner.restart": "Перезапустить помощника",
+  "helper.lostBanner.dismiss": "Скрыть",
+  "helper.lostBanner.refreshSuccess": "Списки установленных пакетов и обновлений обновлены",
+  "helper.lostBanner.refreshError": "Не удалось обновить списки пакетов",
+
   "common.yes": "Да",
   "common.no": "Нет",
 
@@ -357,6 +414,7 @@ export const ru = {
 
   "dock.title": "Активные задачи: {count}",
   "dock.open": "Открыть",
+  "dock.waitingForElevation": "Ожидание подтверждения UAC…",
   "resync.banner": "Синхронизация состояния…",
   "resync.error": "Не удалось синхронизировать состояние с приложением",
 
