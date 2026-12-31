@@ -156,7 +156,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   `npm run build`.
 - **Выход:** UI работает с FakeProvider: поиск, списки, постановка/отмена/история задач.
 
-### T1.5. Интеграционный smoke каркаса — `[~]` (оркестратор)
+### T1.5. Интеграционный smoke каркаса — `[x]` (оркестратор)
 - **Зависимости:** T1.3, T1.4.
 - **Задача:** собрать Tauri-приложение с FakeProvider, запустить (если доступна
   GUI-сессия) и проверить окно/команды; прогнать все проверки workspace; исправить
@@ -382,4 +382,5 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 | 2026-12-31 | T1.3 | Tauri 2 backend: 28 tests passed (18 unit + 2 event_pump + 8 ipc_flow); bindings.ts сгенерирован (19 команд, app://event); clippy/fmt ok; GUI smoke — T1.5 | 6ebae10 |
 | 2026-12-31 | T3.1 | WingetProvider mutations + CLI pin/export: 83 unit + live export passed (97 пакетов, версии включены, temp удалён); capabilities install/uninstall/upgrade/pinning/rich_progress=true; clippy/fmt ok | 13073ff |
 | 2026-12-31 | T3.2 | runtime settings-aware UpgradeAll, DataChanged(History), JobError tests; 109 tests passed + live AppService+WingetProvider (Ready 1.30.320, search 5, details 81 версий, installed 272/83 ARP, upgrades 33); clippy/fmt ok | fcef57a |
-| 2026-12-31 | T1.4 | frontend shell: typecheck/lint/build ok; 12 файлов / 66 тестов; dist собран; desktop cargo tests 28 ok | см. `feat(frontend-shell)` |
+| 2026-12-31 | T1.4 | frontend shell: typecheck/lint/build ok; 12 файлов / 66 тестов; dist собран; desktop cargo tests 28 ok | eecc0e2 |
+| 2026-12-31 | T1.5 | smoke: окно открывается, UI рендерится (скриншоты dev и embedded), provider Ready, бейдж обновлений 2, `ui_ready` вызывается, закрытие graceful (exit 0); исправлен devUrl/Vite host на 127.0.0.1 (Vite слушал ::1 → ERR_CONNECTION_REFUSED) | см. `fix(dev)` |
