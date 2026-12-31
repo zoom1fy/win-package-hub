@@ -66,28 +66,26 @@ export function buildUninstallRequest(pkg: InstalledPackageDto): UninstallSubmit
   };
 }
 
-export interface UpgradeBuildOptions {
-  mode?: InstallModeDto;
-  acceptPackageAgreements?: boolean;
-  skipDependencies?: boolean;
-}
-
 /**
  * Single-package upgrade to the candidate's available version. Uses the installed
- * scope and silent mode; agreements are never accepted implicitly.
+ * scope (Unknown → any) and the current install defaults (`mode`,
+ * `accept_package_agreements`, `skip_dependencies`) so a single upgrade matches the
+ * `upgrade_all` batch behaviour (T3.2). Without settings the safe defaults apply
+ * (`mode: "default"`, agreements/skip `false`).
  */
 export function buildUpgradeRequest(
   candidate: Pick<UpgradeCandidateDto, "package" | "available_version" | "scope">,
-  options: UpgradeBuildOptions = {},
+  settings: Pick<SettingsDto, "install"> | null | undefined = null,
 ): UpgradeSubmitRequest {
+  const defaults = settings?.install;
   return {
     action: "upgrade",
     package: candidate.package,
     version: candidate.available_version,
     scope: scopeInfoToRequestScope(candidate.scope),
-    mode: options.mode ?? "silent",
-    accept_package_agreements: options.acceptPackageAgreements ?? false,
-    skip_dependencies: options.skipDependencies ?? false,
+    mode: defaults?.default_mode ?? "default",
+    accept_package_agreements: defaults?.accept_package_agreements ?? false,
+    skip_dependencies: defaults?.skip_dependencies ?? false,
   };
 }
 
@@ -176,6 +174,111 @@ export function buildElevatedRetryRequest(
         scope: "machine",
         mode,
         accept_package_agreements: acceptPackageAgreements,
+        skip_dependencies: skipDependencies,
+      };
+    default:
+      return null;
+  }
+}
+
+/** Agreement kind reported by the provider (`AgreementKind`). */
+export type AgreementKind = "package" | "source";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Accepts `details` as an object or as a JSON string; anything else is ignored. */
+function parseErrorDetails(details: unknown): Record<string, unknown> | null {
+  if (isRecord(details)) return details;
+  if (typeof details === "string") {
+    try {
+      const parsed: unknown = JSON.parse(details);
+      return isRecord(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Which agreements a failed job requires, read from `JobErrorDto.details`:
+ * `{ "agreements_required": { "kind": "package" | "source", "package": ..., "source_id": ... } }`.
+ * Returns `null` for any other error code or malformed/missing details.
+ */
+export function agreementsKind(
+  job: Pick<JobSnapshotDto, "error">,
+): AgreementKind | null {
+  const error = job.error;
+  if (!error || error.code !== "agreements_required") return null;
+  const details = parseErrorDetails(error.details);
+  if (!details) return null;
+  const inner = details["agreements_required"];
+  if (!isRecord(inner)) return null;
+  const kind = inner["kind"];
+  return kind === "package" || kind === "source" ? kind : null;
+}
+
+/**
+ * Whether the failed job can be retried by accepting package agreements:
+ * `agreements_required` with `kind = "package"`, an install/upgrade action (uninstall
+ * has no package agreements) and a target package. Source agreements need the
+ * Sources flow (T5.1) and are never auto-accepted from a job card.
+ */
+export function canAgreementsRetry(
+  job: Pick<JobSnapshotDto, "action" | "target" | "execution" | "error">,
+  kind: AgreementKind | null = agreementsKind(job),
+): boolean {
+  return (
+    kind === "package" &&
+    job.error?.code === "agreements_required" &&
+    job.target != null &&
+    (job.action === "install" || job.action === "upgrade")
+  );
+}
+
+export type AgreementsRetryRequest = InstallSubmitRequest | UpgradeSubmitRequest;
+
+/**
+ * Rebuilds the request for a retry that accepts package agreements:
+ *  - `accept_package_agreements: true`, `skip_dependencies` and `mode` from settings;
+ *  - `version: null` (latest available — the original version is not in the snapshot);
+ *  - `scope`: `"machine"` when the failed job ran in the elevated lane (the original
+ *    scope is not stored in the snapshot), otherwise `settings.install.default_scope`;
+ *  - `install_location: null`.
+ * Returns `null` for source agreements, uninstall jobs or jobs without a target.
+ */
+export function buildAgreementsRetryRequest(
+  job: Pick<JobSnapshotDto, "action" | "target" | "execution" | "error">,
+  settings: Pick<SettingsDto, "install"> | null | undefined,
+): AgreementsRetryRequest | null {
+  if (!canAgreementsRetry(job) || !job.target) return null;
+  const defaults = settings?.install;
+  const mode: InstallModeDto = defaults?.default_mode ?? "default";
+  const skipDependencies = defaults?.skip_dependencies ?? false;
+  const scope: InstallScopeDto =
+    job.execution === "elevated" ? "machine" : (defaults?.default_scope ?? "any");
+  switch (job.action) {
+    case "install":
+      return {
+        action: "install",
+        package: job.target,
+        version: null,
+        scope,
+        mode,
+        install_location: null,
+        accept_package_agreements: true,
+        skip_dependencies: skipDependencies,
+      };
+    case "upgrade":
+      return {
+        action: "upgrade",
+        package: job.target,
+        version: null,
+        scope,
+        mode,
+        accept_package_agreements: true,
         skip_dependencies: skipDependencies,
       };
     default:

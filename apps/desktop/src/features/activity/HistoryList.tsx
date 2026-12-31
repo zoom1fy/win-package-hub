@@ -21,11 +21,16 @@ import { useT, type Translator } from "../../lib/i18n";
 import { api } from "../../lib/ipc";
 import { jobActionIcon, jobActionLabel, jobStateLabel } from "../../lib/jobLabels";
 import { queryKeys } from "../../lib/queryClient";
-import { canElevatedRetry } from "../../lib/requests";
+import { agreementsKind, canAgreementsRetry, canElevatedRetry } from "../../lib/requests";
 import { isHelperLostJob } from "../../stores/jobs";
 import { useUiStore } from "../../stores/ui";
 import { LogPanel } from "./LogPanel";
-import { ElevatedRetryButton, RefreshListsButton, RetryJobButton } from "./JobActions";
+import {
+  AgreementsRetryButton,
+  ElevatedRetryButton,
+  RefreshListsButton,
+  RetryJobButton,
+} from "./JobActions";
 import { JobDetails } from "./JobDetails";
 import { JobErrorBlock, JobOutcome } from "./JobOutcome";
 
@@ -78,13 +83,17 @@ function HistoryRow({ job, expanded, logOpen, onToggle, onToggleLog }: HistoryRo
   ].filter(Boolean);
   const helperLost = isHelperLostJob(job);
   const elevatedRetry = job.state === "failed" && canElevatedRetry(job);
+  const agreementKind = job.state === "failed" ? agreementsKind(job) : null;
+  const agreementsRetry = job.state === "failed" && canAgreementsRetry(job, agreementKind);
   const requiresElevationElevated =
     job.state === "failed" && job.execution === "elevated" && job.error?.code === "requires_elevation";
   const errorNote = requiresElevationElevated
     ? t("activity.job.requiresElevationElevatedHint")
     : helperLost
       ? t("activity.job.helperLostNote")
-      : null;
+      : agreementKind === "source"
+        ? t("activity.job.agreementsSourceNote")
+        : null;
 
   return (
     <li className={cx("history-row", expanded && "is-expanded")}>
@@ -124,6 +133,7 @@ function HistoryRow({ job, expanded, logOpen, onToggle, onToggleLog }: HistoryRo
             </Button>
             {job.state === "failed" && job.error?.retryable ? <RetryJobButton job={job} /> : null}
             {elevatedRetry ? <ElevatedRetryButton job={job} /> : null}
+            {agreementsRetry ? <AgreementsRetryButton job={job} /> : null}
             {helperLost ? <RefreshListsButton /> : null}
             <span className="history-row__stamp">{formatDateTime(job.finished_at ?? job.created_at)}</span>
           </div>

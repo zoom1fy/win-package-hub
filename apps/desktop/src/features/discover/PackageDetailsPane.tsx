@@ -6,7 +6,12 @@ import { EmptyState } from "../../components/EmptyState";
 import { ErrorState } from "../../components/ErrorState";
 import { Skeleton } from "../../components/Skeleton";
 import { settle, toastError, toastSuccess } from "../../lib/feedback";
-import { formatVersion, monogram, sortVersionsNewestFirst } from "../../lib/format";
+import {
+  formatVersion,
+  isLocalWingetRecord,
+  monogram,
+  sortVersionsNewestFirst,
+} from "../../lib/format";
 import { useT } from "../../lib/i18n";
 import { useSubmitJobMutation } from "../../lib/mutations";
 import { usePackageDetails } from "../../lib/queries";
@@ -54,7 +59,9 @@ export function PackageDetailsPane({ provider, selected, badges, usable }: Packa
   }
 
   const installed = badges.findInstalled(selected.package);
-  const upgrade = badges.findUpgrade(selected.package);
+  const localRecord = isLocalWingetRecord(selected.package);
+  // ARP/MSIX local records (winget without a source) have no catalog upgrade path.
+  const upgrade = localRecord ? null : badges.findUpgrade(selected.package);
   const capabilities = provider?.capabilities ?? null;
   const details = detailsQuery.data ?? null;
   const canInstall = capabilities?.install ?? false;
@@ -130,7 +137,7 @@ export function PackageDetailsPane({ provider, selected, badges, usable }: Packa
                 disabled={!canUpgrade || upgradeMutation.isPending}
                 loading={upgradeMutation.isPending}
                 onClick={() =>
-                  settle(upgradeMutation.mutateAsync(buildUpgradeRequest(upgrade)), {
+                  settle(upgradeMutation.mutateAsync(buildUpgradeRequest(upgrade, settings)), {
                     onSuccess: (result) =>
                       toastSuccess(
                         result.deduplicated ? t("upgrade.dedup") : t("upgrade.success"),

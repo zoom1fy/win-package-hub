@@ -16,10 +16,12 @@ import { subscribeAppEvents, type Unsubscribe } from "../lib/events";
 import { toastError } from "../lib/feedback";
 import { setLocale, t } from "../lib/i18n";
 import { IpcError, api } from "../lib/ipc";
+import { batchCompletionToast, jobCompletionToast } from "../lib/jobNotifications";
 import { invalidateAll, invalidateScope, queryKeys } from "../lib/queryClient";
 import { applyTheme } from "../lib/theme";
 import { useJobsStore } from "../stores/jobs";
 import { useSessionStore } from "../stores/session";
+import { useUiStore } from "../stores/ui";
 
 export type BootstrapPhase = "loading" | "ready" | "error";
 
@@ -43,30 +45,11 @@ export function useAppBootstrap(): AppBootstrap {
     let hydrated = false;
     let snapshotInFlight = false;
     let buffered: EventEnvelopeDto[] = [];
-    let historyTimer: ReturnType<typeof setTimeout> | null = null;
 
     // Serialized snapshot fetches (initial load runs separately below).
     let snapshotBusy = false;
     let queuedResync = false;
     let queuedRefresh = false;
-
-    const clearHistoryTimer = () => {
-      if (historyTimer != null) {
-        clearTimeout(historyTimer);
-        historyTimer = null;
-      }
-    };
-
-    // `DataScope::History` is reserved in the runtime and is not emitted after jobs
-    // finish, so the History view is invalidated here when a job reaches a terminal
-    // state (debounced so bursts of jobs in a batch cause a single refetch).
-    const scheduleHistoryInvalidation = () => {
-      if (disposed || historyTimer != null) return;
-      historyTimer = setTimeout(() => {
-        historyTimer = null;
-        if (!disposed) void queryClient.invalidateQueries({ queryKey: ["history"] });
-      }, 250);
-    };
 
     const applySettingsLocally = (settings: SettingsDto) => {
       applyTheme(settings.ui.theme);
@@ -92,12 +75,22 @@ export function useAppBootstrap(): AppBootstrap {
         case "job_updated": {
           const result = useJobsStore.getState().applyEnvelope(envelope);
           useSessionStore.getState().setLastSeq(useJobsStore.getState().lastSeq);
-          if (result.historyDirty) scheduleHistoryInvalidation();
+          // Live terminal transitions produce a toast; snapshots/hydration and
+          // resync (handled outside processEnvelope) never do. History refresh is
+          // driven by the runtime's `data_changed(history)` after the SQLite write.
+          if (result.jobApplied && result.jobPrevious !== undefined) {
+            const toast = jobCompletionToast(result.jobPrevious, result.jobApplied);
+            if (toast) useUiStore.getState().pushToast(toast);
+          }
           break;
         }
         case "batch_updated": {
-          useJobsStore.getState().applyEnvelope(envelope);
+          const result = useJobsStore.getState().applyEnvelope(envelope);
           useSessionStore.getState().setLastSeq(useJobsStore.getState().lastSeq);
+          if (result.batchApplied && result.batchPrevious !== undefined) {
+            const toast = batchCompletionToast(result.batchPrevious, result.batchApplied);
+            if (toast) useUiStore.getState().pushToast(toast);
+          }
           break;
         }
         case "resync_required": {
@@ -263,7 +256,6 @@ export function useAppBootstrap(): AppBootstrap {
 
     return () => {
       disposed = true;
-      clearHistoryTimer();
       const unsub = unsubscribe;
       unsubscribe = null;
       if (unsub) unsub();

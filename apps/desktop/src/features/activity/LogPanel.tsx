@@ -3,6 +3,7 @@ import { Button } from "../../components/Button";
 import { ErrorState } from "../../components/ErrorState";
 import { Icon } from "../../components/Icon";
 import { Spinner } from "../../components/Spinner";
+import { toastError, toastSuccess } from "../../lib/feedback";
 import { useT } from "../../lib/i18n";
 import { useJobLog } from "../../lib/queries";
 
@@ -48,6 +49,33 @@ export function LogPanel({ jobId, active }: LogPanelProps) {
     setFollowTail(distanceToBottom < 24);
   };
 
+  const onCopy = () => {
+    if (!content) return;
+    void (async () => {
+      try {
+        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(content);
+        } else {
+          // Fallback for WebViews without the async clipboard API.
+          const area = document.createElement("textarea");
+          area.value = content;
+          area.setAttribute("readonly", "");
+          area.style.position = "fixed";
+          area.style.opacity = "0";
+          document.body.appendChild(area);
+          area.select();
+          const copied =
+            typeof document.execCommand === "function" ? document.execCommand("copy") : false;
+          document.body.removeChild(area);
+          if (!copied) throw new Error("Clipboard is not available");
+        }
+        toastSuccess(t("activity.logCopied"));
+      } catch (cause) {
+        toastError(cause, t("activity.logCopyError"));
+      }
+    })();
+  };
+
   return (
     <div className="log-panel">
       <div className="log-panel__bar">
@@ -56,6 +84,11 @@ export function LogPanel({ jobId, active }: LogPanelProps) {
           {t("activity.logTitle")}
         </span>
         <span className="log-panel__spacer" />
+        {content.length > 0 ? (
+          <Button size="sm" variant="ghost" icon="copy" onClick={onCopy}>
+            {t("activity.logCopy")}
+          </Button>
+        ) : null}
         <Button
           size="sm"
           variant="ghost"

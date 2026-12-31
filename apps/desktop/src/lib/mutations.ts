@@ -9,7 +9,7 @@ import { useJobsStore } from "../stores/jobs";
 import { useSessionStore } from "../stores/session";
 import { IpcError, api } from "./ipc";
 import { queryKeys } from "./queryClient";
-import { buildElevatedRetryRequest } from "./requests";
+import { buildAgreementsRetryRequest, buildElevatedRetryRequest } from "./requests";
 import { applyTheme } from "./theme";
 import { setLocale } from "./i18n";
 
@@ -117,6 +117,35 @@ export function useElevatedRetry() {
         throw new IpcError({
           code: "invalid_request",
           message: "Elevated retry is not applicable to this job",
+          retryable: false,
+          details: null,
+        });
+      }
+      return api.submitJob(request);
+    },
+    onSuccess: (result) => {
+      const jobs = useJobsStore.getState();
+      jobs.upsertJob(result.job);
+      if (result.batch) jobs.upsertBatch(result.batch);
+    },
+  });
+}
+
+/**
+ * Re-submits a failed job with package agreements accepted (`buildAgreementsRetryRequest`
+ * rebuilds an install/upgrade request with `accept_package_agreements: true` from the
+ * job action/target + current install defaults). Never calls `retry_job` (the original
+ * `agreements_required` failure is not retryable).
+ */
+export function useAgreementsRetry() {
+  const settings = useSessionStore((state) => state.settings);
+  return useMutation({
+    mutationFn: async (job: JobSnapshotDto) => {
+      const request = buildAgreementsRetryRequest(job, settings);
+      if (!request) {
+        throw new IpcError({
+          code: "invalid_request",
+          message: "Agreements retry is not applicable to this job",
           retryable: false,
           details: null,
         });

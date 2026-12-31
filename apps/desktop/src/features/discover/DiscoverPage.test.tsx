@@ -7,9 +7,12 @@ import {
   fakeRef,
   makeDetails,
   makeInstalled,
+  makeJob,
   makeProvider,
   makeSearchResult,
+  makeSettings,
   makeSnapshot,
+  makeSubmitResult,
   makeSummary,
   makeUpgrade,
 } from "../../test/fixtures";
@@ -324,6 +327,84 @@ describe("DiscoverPage", () => {
       fireEvent.click(screen.getByRole("button", { name: "Найти" }));
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(searchSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it("submits a single upgrade from details with the same install defaults as upgrade_all", async () => {
+      const pkg = fakeRef("GitHub.cli", "winget", "winget");
+      useSessionStore.getState().hydrateFromSnapshot(
+        makeSnapshot({
+          seq: 1,
+          providers: [
+            makeProvider({
+              id: "winget",
+              status: {
+                state: "ready",
+                id: "winget",
+                name: "Windows Package Manager",
+                version: "1.30.320",
+                cli_available: true,
+              },
+            }),
+          ],
+          settings: makeSettings({
+            install: {
+              default_scope: "any",
+              default_mode: "silent",
+              accept_package_agreements: true,
+              accept_source_agreements: false,
+              auto_refresh_sources: false,
+              skip_dependencies: true,
+            },
+          }),
+        }),
+      );
+      const hit = makeSummary({ package: pkg, name: "GitHub CLI", latest_version: "2.108.0" });
+      const installed = makeInstalled({
+        package: pkg,
+        name: "GitHub CLI",
+        installed_version: "2.102.0",
+        scope: "user",
+      });
+      const upgrade = makeUpgrade({
+        package: pkg,
+        name: "GitHub CLI",
+        installed_version: "2.102.0",
+        available_version: "2.108.0",
+        scope: "user",
+      });
+      vi.spyOn(api, "searchPackages").mockResolvedValue(makeSearchResult({ hits: [hit] }));
+      vi.spyOn(api, "listInstalled").mockResolvedValue([installed]);
+      vi.spyOn(api, "listUpgrades").mockResolvedValue([upgrade]);
+      vi.spyOn(api, "getPackageDetails").mockResolvedValue(
+        makeDetails({ package: pkg, name: "GitHub CLI" }),
+      );
+      const submitSpy = vi.spyOn(api, "submitJob").mockResolvedValue(
+        makeSubmitResult({
+          job: makeJob({ id: "job-up", action: "upgrade", title: "Upgrade GitHub.cli" }),
+        }),
+      );
+
+      renderWithProviders(<DiscoverPage />);
+      fireEvent.change(screen.getByRole("textbox", { name: "Поиск по каталогу" }), {
+        target: { value: "github" },
+      });
+      const row = await screen.findByRole("button", { name: /GitHub CLI/ }, { timeout: 2000 });
+      fireEvent.click(row);
+
+      const upgradeButton = await screen.findByRole("button", { name: "Обновить" });
+      await waitFor(() => expect(upgradeButton).toBeEnabled());
+      fireEvent.click(upgradeButton);
+
+      await waitFor(() => expect(submitSpy).toHaveBeenCalledTimes(1));
+      expect(submitSpy).toHaveBeenCalledWith({
+        action: "upgrade",
+        package: pkg,
+        version: "2.108.0",
+        scope: "user",
+        mode: "silent",
+        accept_package_agreements: true,
+        skip_dependencies: true,
+      });
     });
   });
 });
