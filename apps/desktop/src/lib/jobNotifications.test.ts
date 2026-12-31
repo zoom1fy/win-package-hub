@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { makeBatch, makeJob } from "../test/fixtures";
+import { fakeRef, makeBatch, makeJob } from "../test/fixtures";
 import { setLocale } from "./i18n";
 import { batchCompletionToast, jobCompletionToast } from "./jobNotifications";
 
@@ -15,33 +15,66 @@ describe("jobCompletionToast", () => {
       id: "job-1",
       action: "install",
       title: TITLE,
+      target: fakeRef("Git.Git"),
       state: "succeeded",
       revision: 3,
     });
     expect(jobCompletionToast(makeJob({ id: "job-1", state: "running", revision: 2 }), install)).toEqual({
       kind: "success",
       title: "Установлено",
-      description: TITLE,
+      description: "Git.Git",
     });
 
-    const uninstall = makeJob({ id: "job-2", action: "uninstall", title: "Uninstall 7zip", state: "succeeded" });
+    const uninstall = makeJob({
+      id: "job-2",
+      action: "uninstall",
+      title: "Uninstall 7zip",
+      target: fakeRef("7zip.7zip"),
+      state: "succeeded",
+    });
     expect(jobCompletionToast(null, uninstall)).toEqual({
       kind: "success",
       title: "Удалено",
-      description: "Uninstall 7zip",
+      description: "7zip.7zip",
     });
 
-    const upgrade = makeJob({ id: "job-3", action: "upgrade", title: "Upgrade Git.Git", state: "succeeded" });
+    const upgrade = makeJob({
+      id: "job-3",
+      action: "upgrade",
+      title: "Upgrade Git.Git",
+      target: fakeRef("Git.Git"),
+      state: "succeeded",
+    });
     expect(jobCompletionToast(null, upgrade)).toEqual({
       kind: "success",
       title: "Обновлено",
-      description: "Upgrade Git.Git",
+      description: "Git.Git",
     });
 
-    const other = makeJob({ id: "job-4", action: "refresh_sources", title: "Refresh sources", state: "succeeded" });
+    // Without a target the short subject is the tail of the English persisted title.
+    const noTarget = makeJob({
+      id: "job-3b",
+      action: "uninstall",
+      title: "Uninstall 7zip",
+      target: null,
+      state: "succeeded",
+    });
+    expect(jobCompletionToast(null, noTarget)).toEqual({
+      kind: "success",
+      title: "Удалено",
+      description: "7zip",
+    });
+
+    const other = makeJob({
+      id: "job-4",
+      action: "refresh_sources",
+      title: "Refresh sources",
+      target: null,
+      state: "succeeded",
+    });
     expect(jobCompletionToast(null, other)).toEqual({
       kind: "success",
-      title: "Готово: Refresh sources",
+      title: "Готово: Обновление источников",
     });
   });
 
@@ -50,21 +83,23 @@ describe("jobCompletionToast", () => {
       id: "job-reboot",
       action: "install",
       title: TITLE,
+      target: fakeRef("Git.Git"),
       state: "succeeded",
       outcome: { installed_version: "1.0.0", reboot_required: true, already_satisfied: false },
     });
     expect(jobCompletionToast(null, job)).toEqual({
       kind: "success",
       title: "Установлено",
-      description: `${TITLE} · Требуется перезагрузка`,
+      description: "Git.Git · Требуется перезагрузка",
     });
   });
 
-  it("maps failed jobs to an error toast with the job error code and title", () => {
+  it("maps failed jobs to an error toast with the job error code and Russian title", () => {
     const job = makeJob({
       id: "job-failed",
       action: "install",
       title: TITLE,
+      target: fakeRef("Git.Git"),
       state: "failed",
       error: { code: "download_failed", message: "HTTP 503", retryable: true },
     });
@@ -72,25 +107,38 @@ describe("jobCompletionToast", () => {
     expect(toast).not.toBeNull();
     expect(toast).toMatchObject({
       kind: "error",
-      title: `Не удалось выполнить: ${TITLE}`,
+      title: "Не удалось выполнить: Установка Git.Git",
     });
     expect(toast?.description).toContain("Не удалось загрузить установщик");
     expect(toast?.description).toContain("download_failed");
   });
 
   it("still shows an error toast for a failed job without error details", () => {
-    const job = makeJob({ id: "job-failed-bare", title: TITLE, state: "failed", error: null });
+    const job = makeJob({
+      id: "job-failed-bare",
+      action: "uninstall",
+      title: "Uninstall 7zip",
+      target: fakeRef("7zip.7zip"),
+      state: "failed",
+      error: null,
+    });
     expect(jobCompletionToast(null, job)).toEqual({
       kind: "error",
-      title: `Не удалось выполнить: ${TITLE}`,
+      title: "Не удалось выполнить: Удаление 7zip.7zip",
     });
   });
 
-  it("reports cancelled jobs with an info toast", () => {
-    const job = makeJob({ id: "job-cancelled", title: TITLE, state: "cancelled" });
+  it("reports cancelled jobs with an info toast and Russian title", () => {
+    const job = makeJob({
+      id: "job-cancelled",
+      action: "upgrade",
+      title: "Upgrade Git.Git",
+      target: fakeRef("Git.Git"),
+      state: "cancelled",
+    });
     expect(jobCompletionToast(makeJob({ id: "job-cancelled", state: "cancelling" }), job)).toEqual({
       kind: "info",
-      title: `Операция отменена: ${TITLE}`,
+      title: "Операция отменена: Обновление Git.Git",
     });
   });
 

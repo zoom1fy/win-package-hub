@@ -28,8 +28,9 @@
 //!
 //! # Not in this revision
 //!
-//! Source management methods (`sources`, add/remove/refresh) are reserved for T5.1; only
-//! the [`Capabilities::source_management`] flag and [`SourceInfo`] model exist here.
+//! Source management methods (add/remove/refresh) are reserved for T5.1; only the
+//! read-only [`PackageProvider::sources`] listing, the [`Capabilities::source_management`]
+//! flag and the [`SourceInfo`] model exist here.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

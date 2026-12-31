@@ -134,7 +134,7 @@ describe("useAppBootstrap", () => {
     expect(useUiStore.getState().toasts[0]).toMatchObject({
       kind: "success",
       title: "Установлено",
-      description: "Install 7zip.7zip",
+      description: "7zip.7zip",
     });
 
     // data_changed → scope invalidation (history is refreshed by the runtime signal).
@@ -433,7 +433,7 @@ describe("useAppBootstrap completion toasts", () => {
     expect(useUiStore.getState().toasts[0]).toMatchObject({
       kind: "success",
       title: "Установлено",
-      description: "Install Git.Git · Требуется перезагрузка",
+      description: "Git.Git · Требуется перезагрузка",
     });
 
     // Duplicate/stale revision → no second toast.
@@ -458,6 +458,7 @@ describe("useAppBootstrap completion toasts", () => {
         data: makeJob({
           id: "job-fail",
           action: "uninstall",
+          target: fakeRef("7zip.7zip"),
           state: "failed",
           revision: 1,
           title: "Uninstall 7zip.7zip",
@@ -468,7 +469,7 @@ describe("useAppBootstrap completion toasts", () => {
     const failedToast = useUiStore.getState().toasts.at(-1);
     expect(failedToast).toMatchObject({
       kind: "error",
-      title: "Не удалось выполнить: Uninstall 7zip.7zip",
+      title: "Не удалось выполнить: Удаление 7zip.7zip",
     });
     expect(failedToast?.description).toContain("Код: installer_failed");
 
@@ -501,7 +502,7 @@ describe("useAppBootstrap completion toasts", () => {
     expect(useUiStore.getState().toasts).toHaveLength(beforeCancel + 1);
     expect(useUiStore.getState().toasts.at(-1)).toMatchObject({
       kind: "info",
-      title: "Операция отменена: Upgrade Git.Git",
+      title: "Операция отменена: Обновление Git.Git",
     });
 
     // running → interrupted (app_restart) → no toast.
@@ -807,7 +808,7 @@ describe("useAppBootstrap completion toasts", () => {
     expect(useUiStore.getState().toasts[0]).toMatchObject({
       kind: "success",
       title: "Установлено",
-      description: "Install B",
+      description: "Git.Git",
     });
     unmount();
   });

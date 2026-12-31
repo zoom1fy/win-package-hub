@@ -39,19 +39,44 @@ export function useUpgrades(providerId: string | null, enabled = true) {
   });
 }
 
-/** Package search; disabled below `SEARCH_MIN_CHARS` characters. */
-export function useSearchPackages(providerId: string, text: string, enabled = true) {
+/**
+ * Configured package sources of a provider (read-only listing). Disabled without a
+ * provider id / usable provider; a failure is local to the sources UI and never blocks
+ * catalog searches.
+ */
+export function useSources(providerId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.sources(providerId),
+    queryFn: () => api.listSources(providerId ?? ""),
+    enabled: enabled && !!providerId,
+    staleTime: 5 * 60_000,
+  });
+}
+
+/**
+ * Package search; disabled below `SEARCH_MIN_CHARS` characters. `sources` is the optional
+ * source-name filter (`null` = all sources); it is part of the query key so changing the
+ * source filter starts a new search.
+ */
+export function useSearchPackages(
+  providerId: string,
+  text: string,
+  enabled = true,
+  sources: string[] | null = null,
+) {
   const active = enabled && providerId.length > 0 && text.length >= SEARCH_MIN_CHARS;
   return useQuery({
-    queryKey: queryKeys.search(providerId, text),
+    queryKey: queryKeys.search(providerId, text, sources),
     queryFn: () =>
       api.searchPackages({
         provider: providerId,
-        query: { text, sources: null, limit: SEARCH_LIMIT, exact_id: false },
+        query: { text, sources, limit: SEARCH_LIMIT, exact_id: false },
       }),
     enabled: active,
     placeholderData: keepPreviousData,
-    staleTime: 60_000,
+    // Changing the query text or the source filter always triggers a fresh search
+    // (returning to a cached filter shows its results immediately and revalidates).
+    staleTime: 0,
   });
 }
 

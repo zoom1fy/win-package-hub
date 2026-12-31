@@ -102,6 +102,7 @@ accessor'ов — `camelCase`, IPC-имена — `snake_case` (Tauri сам п�
 | `get_package_details` → `getPackageDetails(provider, _package)` | `provider: string`, `package: PackageRefDto` | `PackageDetailsDto` |
 | `list_installed` → `listInstalled(req)` | `req: ListInstalledRequestDto` | `InstalledPackageDto[]` |
 | `list_upgrades` → `listUpgrades(req)` | `req: ListUpgradesRequestDto` | `UpgradeCandidateDto[]` |
+| `list_sources` → `listSources(provider)` | `provider: string` | `SourceInfoDto[]` |
 | `refresh_provider_status` → `refreshProviderStatus(provider)` | `provider: string` | `ProviderStatusDto` |
 | `helper_stop` → `helperStop()` | — | `HelperStateDto` (`inactive`) |
 | `helper_restart` → `helperRestart()` | — | `HelperStateDto` (`inactive`) |
@@ -129,6 +130,13 @@ accessor'ов — `camelCase`, IPC-имена — `snake_case` (Tauri сам п�
   `provider = null`/не задан — все зарегистрированные провайдеры (агрегация),
   `provider = "<id>"` — только этот провайдер (неизвестный id → `provider_not_found`),
   `force = true` — обойти кэш запроса.
+- `listSources(provider)` (U1): только чтение настроенных источников провайдера (без кэша).
+  Возвращает `SourceInfoDto[]`; `name` источника — ровно то значение, которое принимает
+  `SearchQueryDto.sources` (для `winget` это `winget`, `msstore`, `winget-font`, …).
+  Неизвестный провайдер → `provider_not_found`, некорректный id → `invalid_request`;
+  провайдер без поддержки (default-реализация `PackageProvider::sources`, например
+  `MinimalProvider`) → `unsupported`. Добавление/удаление/обновление источников и согласия
+  остаются на T5.1 (`CapabilitiesDto.source_management` пока `false`).
 - `getJobLog`: `tailBytes = null` — весь лог; число — не более N байт с конца (UTF-8-safe).
   Неизвестный/ещё не писавший лог job возвращает `""` (без ошибки), некорректный UUID —
   `invalid_request`.
@@ -196,6 +204,10 @@ accessor'ов — `camelCase`, IPC-имена — `snake_case` (Tauri сам п�
 ### Ключевые DTO
 
 - `PackageRefDto { provider: string; id: string; source?: string | null }`.
+- `SourceInfoDto { id: string; name: string; type: string; argument?: string | null; explicit: boolean }`
+  — 1:1 с `wingui_core::SourceInfo`; `kind` сериализуется как `type`, `argument` в JSON всегда
+  присутствует (`null`, если не задан); `name` — имя источника для `SearchQueryDto.sources`,
+  `explicit: true` — источник явно настроен пользователем.
 - `JobStateDto`: `"queued" | "waiting_for_elevation" | "running" | "cancelling" | "succeeded" |
   "failed" | "cancelled" | { interrupted: { reason: "app_restart" | "app_exit" | "helper_lost" } }`.
 - `ProviderStatusDto` — тег `state`: `{ state: "checking" }`,

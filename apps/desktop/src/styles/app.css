@@ -1597,6 +1597,25 @@ a {
   flex: 1 1 auto;
 }
 
+.discover-source-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.discover-source-filter .field__label {
+  margin: 0;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.discover-source-filter .select-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .discover-status {
   display: flex;
   flex-wrap: wrap;
@@ -3077,6 +3096,112 @@ a {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.sources-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px 18px;
+}
+
+.sources-panel__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.sources-panel__provider {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.sources-panel__note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.sources-panel__loading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sources-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.source-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface-2);
+}
+
+.source-row__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.source-row__name {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 660;
+}
+
+.source-row__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 0;
+}
+
+.source-row__fact {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.source-row__fact dt {
+  color: var(--text-muted);
+}
+
+.source-row__fact dd {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.source-row__type {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.source-row__fact--argument {
+  flex: 1 1 100%;
+}
+
+.source-row__argument {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .provider-card-lg {

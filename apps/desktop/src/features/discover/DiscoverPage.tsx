@@ -5,12 +5,18 @@ import { ErrorState } from "../../components/ErrorState";
 import { Icon } from "../../components/Icon";
 import { TextInput } from "../../components/Input";
 import { PageHeader } from "../../components/PageHeader";
+import { Select, type SelectOption } from "../../components/Select";
 import { SkeletonList } from "../../components/Skeleton";
 import { Spinner } from "../../components/Spinner";
 import { cx } from "../../lib/cx";
 import { packageKey } from "../../lib/format";
 import { useT } from "../../lib/i18n";
-import { SEARCH_MIN_CHARS, isCatalogUsable, useSearchPackages } from "../../lib/queries";
+import {
+  SEARCH_MIN_CHARS,
+  isCatalogUsable,
+  useSearchPackages,
+  useSources,
+} from "../../lib/queries";
 import { selectPrimaryProvider, useSessionStore } from "../../stores/session";
 import { useUiStore } from "../../stores/ui";
 import { useCatalogBadges } from "../catalog/useCatalogBadges";
@@ -31,6 +37,12 @@ export function DiscoverPage() {
   // Debounced mirror of the trimmed input; `query` below is derived synchronously
   // so clearing/shortening the input resets the search state without an effect.
   const [debouncedInput, setDebouncedInput] = useState("");
+  // Selection is scoped to the provider: switching providers (or a vanished source) makes
+  // it ineffective without any state-syncing effect.
+  const [sourceSelection, setSourceSelection] = useState<{
+    providerId: string;
+    source: string;
+  } | null>(null);
   const selected = useUiStore((state) => state.selectedPackage);
   const selectPackage = useUiStore((state) => state.selectPackage);
 
@@ -44,7 +56,19 @@ export function DiscoverPage() {
   }, [trimmedInput]);
 
   const { index } = useCatalogBadges(providerId, usable);
-  const searchQuery = useSearchPackages(providerId ?? "", query, usable);
+  const sourcesQuery = useSources(providerId, usable);
+  const sources = sourcesQuery.data ?? [];
+  // Only an existing source of the current provider filters the search; while the list is
+  // loading or failed the filter is hidden and the search runs across all sources.
+  const activeSource =
+    sourceSelection &&
+    sourceSelection.providerId === (providerId ?? "") &&
+    sources.some((source) => source.name === sourceSelection.source)
+      ? sourceSelection.source
+      : "";
+  const searchSources = activeSource ? [activeSource] : null;
+
+  const searchQuery = useSearchPackages(providerId ?? "", query, usable, searchSources);
 
   const submitNow = () => {
     if (trimmedInput.length < SEARCH_MIN_CHARS) return;
@@ -61,7 +85,18 @@ export function DiscoverPage() {
   const waitingForFirstResult = query.length >= SEARCH_MIN_CHARS && !hasData && searchQuery.isFetching;
   const selectedKey = selected ? packageKey(selected.package) : null;
   const searchingLabel =
-    providerId === "winget" ? t("discover.searchingSources") : t("discover.searching");
+    providerId === "winget"
+      ? activeSource
+        ? t("discover.searchingSource", { source: activeSource })
+        : t("discover.searchingSources")
+      : t("discover.searching");
+  const sourceOptions: SelectOption<string>[] =
+    sources.length >= 2
+      ? [
+          { value: "", label: t("discover.sourceFilterAll") },
+          ...sources.map((source) => ({ value: source.name, label: source.name })),
+        ]
+      : [];
 
   return (
     <div className="page discover-page">
@@ -94,6 +129,25 @@ export function DiscoverPage() {
               {t("action.find")}
             </Button>
           </form>
+
+          {sources.length >= 2 ? (
+            <div className="discover-source-filter">
+              <label className="field__label" htmlFor="discover-source">
+                {t("discover.sourceFilterLabel")}
+              </label>
+              <Select
+                id="discover-source"
+                aria-label={t("discover.sourceFilterLabel")}
+                value={activeSource}
+                onValueChange={(value) =>
+                  setSourceSelection(
+                    value ? { providerId: providerId ?? "", source: value } : null,
+                  )
+                }
+                options={sourceOptions}
+              />
+            </div>
+          ) : null}
 
           <div className="discover-status" aria-live="polite">
             {trimmedInput.length === 1 ? (
@@ -142,7 +196,9 @@ export function DiscoverPage() {
                   <Spinner size={14} label={null} />
                   <span>{searchingLabel}</span>
                 </div>
-                <div className="discover-loading__hint">{t("discover.searchingSlowHint")}</div>
+                {activeSource ? null : (
+                  <div className="discover-loading__hint">{t("discover.searchingSlowHint")}</div>
+                )}
                 <SkeletonList rows={5} height={62} />
               </div>
             ) : searchQuery.isError && !hasData ? (

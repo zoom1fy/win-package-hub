@@ -1,17 +1,21 @@
 import { useState } from "react";
-import type { CapabilitiesDto, ProviderSnapshotDto } from "../../bindings";
+import type { CapabilitiesDto, ProviderSnapshotDto, SourceInfoDto } from "../../bindings";
 import { Badge, StatusDot, type BadgeTone } from "../../components/Badge";
 import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
+import { ErrorState } from "../../components/ErrorState";
 import { Icon } from "../../components/Icon";
 import { PageHeader } from "../../components/PageHeader";
+import { SkeletonList } from "../../components/Skeleton";
 import { describeProviderReason, describeProviderReasonHint } from "../../lib/errors";
 import { settle, toastError, toastSuccess } from "../../lib/feedback";
 import { useT, type Translator } from "../../lib/i18n";
 import { useRefreshProviderStatusMutation } from "../../lib/mutations";
+import { isCatalogUsable, useSources } from "../../lib/queries";
 import {
   providerDisplayName,
   providerVersion,
+  selectPrimaryProvider,
   selectProviders,
   useSessionStore,
 } from "../../stores/session";
@@ -150,10 +154,101 @@ function ProviderCard({
   );
 }
 
-/** Sources: provider status, capabilities and an honest placeholder for T5.1 commands. */
+function SourceRow({ source }: { source: SourceInfoDto }) {
+  const t = useT();
+  return (
+    <li className="source-row">
+      <div className="source-row__head">
+        <span className="source-row__name">{source.name}</span>
+        <code className="code-chip source-row__id">{source.id}</code>
+        {source.explicit ? (
+          <Badge tone="info" size="sm">
+            {t("sources.explicitBadge")}
+          </Badge>
+        ) : null}
+      </div>
+      <dl className="source-row__facts">
+        <div className="source-row__fact">
+          <dt>{t("sources.typeLabel")}</dt>
+          <dd>
+            <code className="source-row__type">{source.type}</code>
+          </dd>
+        </div>
+        {source.argument ? (
+          <div className="source-row__fact source-row__fact--argument">
+            <dt>{t("sources.argumentLabel")}</dt>
+            <dd className="source-row__argument">{source.argument}</dd>
+          </div>
+        ) : null}
+      </dl>
+    </li>
+  );
+}
+
+/** Read-only list of the sources configured in the primary provider (GET-like query). */
+function ProviderSources({ provider }: { provider: ProviderSnapshotDto }) {
+  const t = useT();
+  const usable = isCatalogUsable(provider);
+  const query = useSources(provider.id, usable);
+  const providerName = providerDisplayName(provider);
+
+  return (
+    <section className="card sources-panel" aria-label={t("sources.listTitle")}>
+      <header className="sources-panel__header">
+        <h2 className="section-title">{t("sources.listTitle")}</h2>
+        <span className="sources-panel__provider">{providerName}</span>
+      </header>
+      {!usable ? (
+        <p className="sources-panel__note">{t("sources.listUnavailable")}</p>
+      ) : query.isLoading ? (
+        <div
+          className="sources-panel__loading"
+          role="status"
+          aria-busy="true"
+          aria-label={t("state.loading")}
+        >
+          <SkeletonList rows={3} height={56} />
+        </div>
+      ) : query.isError && !query.data ? (
+        <ErrorState
+          error={query.error}
+          title={t("sources.listError")}
+          onRetry={() => void query.refetch()}
+          retrying={query.isFetching}
+        />
+      ) : (query.data?.length ?? 0) === 0 ? (
+        <EmptyState
+          icon="server"
+          title={t("sources.emptyTitle")}
+          description={t("sources.emptyHint")}
+        />
+      ) : (
+        <>
+          {query.isError ? (
+            <ErrorState
+              compact
+              error={query.error}
+              title={t("sources.listError")}
+              onRetry={() => void query.refetch()}
+              retrying={query.isFetching}
+            />
+          ) : null}
+          <ul className="sources-items">
+            {(query.data ?? []).map((source) => (
+              <SourceRow key={`${source.id}:${source.name}`} source={source} />
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Sources: provider status/capabilities, read-only source list of the primary provider, helper. */
 export function SourcesPage() {
   const t = useT();
   const providers = useSessionStore(selectProviders);
+  const primary = useSessionStore(selectPrimaryProvider);
   const refresh = useRefreshProviderStatusMutation();
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
 
@@ -205,6 +300,8 @@ export function SourcesPage() {
           ))}
         </div>
       )}
+
+      {primary ? <ProviderSources provider={primary} /> : null}
 
       <HelperCard />
     </div>

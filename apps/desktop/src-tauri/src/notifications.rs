@@ -40,6 +40,102 @@ use crate::state::DesktopState;
 /// Body text used when a succeeded job requires a system reboot.
 pub const REBOOT_REQUIRED_TEXT: &str = "Требуется перезагрузка";
 
+/// English verbs used by the runtime's persisted `JobSnapshot::title` (`Install <id>` etc.).
+const ENGLISH_TITLE_PREFIXES: [&str; 7] = [
+    "Refresh sources",
+    "Install",
+    "Uninstall",
+    "Upgrade",
+    "Pin",
+    "Export",
+    "Import",
+];
+
+/// Strips a leading English runtime verb (`Install `, `Uninstall `, `Upgrade `, `Pin `,
+/// `Export `, `Import `, `Refresh sources `) from a persisted job title.
+fn strip_english_title_prefix(title: &str) -> Option<&str> {
+    let trimmed = title.trim();
+    for prefix in ENGLISH_TITLE_PREFIXES {
+        let Some(head) = trimmed.get(..prefix.len()) else {
+            continue;
+        };
+        if !head.eq_ignore_ascii_case(prefix) {
+            continue;
+        }
+        let Some(rest) = trimmed[prefix.len()..].strip_prefix(' ') else {
+            continue;
+        };
+        let tail = rest.trim();
+        if !tail.is_empty() {
+            return Some(tail);
+        }
+    }
+    None
+}
+
+fn action_title_verb(action: JobAction) -> &'static str {
+    match action {
+        JobAction::Install => "Установка",
+        JobAction::Uninstall => "Удаление",
+        JobAction::Upgrade => "Обновление",
+        JobAction::Pin => "Закрепление",
+        JobAction::Export => "Экспорт пакетов",
+        JobAction::Import => "Импорт пакетов",
+        JobAction::RefreshSources => "Обновление источников",
+    }
+}
+
+/// Russian display title of a job for OS notifications: «Установка Git.Git»,
+/// «Удаление 7zip.7zip», «Экспорт пакетов», «Обновление источников», ...
+///
+/// Display layer only: the persisted `JobSnapshot::title` stays unchanged (`Install ...`).
+/// Prefers `target.id`, then the tail of an English `title`; a custom title without a known
+/// English prefix is returned as-is; an empty title falls back to the action verb.
+pub fn display_job_title(job: &JobSnapshot) -> String {
+    match job.action {
+        JobAction::Export | JobAction::Import | JobAction::RefreshSources => {
+            action_title_verb(job.action).to_owned()
+        }
+        JobAction::Install | JobAction::Uninstall | JobAction::Upgrade | JobAction::Pin => {
+            let action = action_title_verb(job.action);
+            let raw = job.title.trim();
+            let target = job
+                .target
+                .as_ref()
+                .map(|target| target.id.trim())
+                .filter(|id| !id.is_empty());
+            if let Some(id) = target {
+                return format!("{action} {id}");
+            }
+            if let Some(tail) = strip_english_title_prefix(raw) {
+                return format!("{action} {tail}");
+            }
+            if raw.is_empty() {
+                action.to_owned()
+            } else {
+                raw.to_owned()
+            }
+        }
+    }
+}
+
+/// Short subject for success notifications: `target.id`, the tail of an English title, or
+/// the Russian display title as a fallback.
+fn display_job_subject(job: &JobSnapshot) -> String {
+    if let Some(id) = job
+        .target
+        .as_ref()
+        .map(|target| target.id.trim())
+        .filter(|id| !id.is_empty())
+    {
+        return id.to_owned();
+    }
+    if let Some(tail) = strip_english_title_prefix(&job.title) {
+        return tail.to_owned();
+    }
+    display_job_title(job)
+}
+
 /// Text of one desktop notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotificationSpec {
@@ -108,7 +204,7 @@ fn job_notification(job: &JobSnapshot, previous: Option<&JobState>) -> Option<No
         JobState::Succeeded => Some(succeeded_notification(job)),
         JobState::Failed => Some(failed_notification(job)),
         JobState::Cancelled => Some(NotificationSpec {
-            title: format!("Отменено: {}", job.title),
+            title: format!("Отменено: {}", display_job_title(job)),
             body: "Операция отменена".to_owned(),
         }),
         // `Interrupted` (app exit/restart, helper loss) never notifies; active states are not
@@ -145,7 +241,7 @@ fn succeeded_notification(job: &JobSnapshot) -> NotificationSpec {
         parts.join(" · ")
     };
     NotificationSpec {
-        title: format!("{verb}: {}", job.title),
+        title: format!("{verb}: {}", display_job_subject(job)),
         body,
     }
 }
@@ -160,7 +256,7 @@ fn failed_notification(job: &JobSnapshot) -> NotificationSpec {
         None => "Не удалось выполнить операцию".to_owned(),
     };
     NotificationSpec {
-        title: format!("Не удалось выполнить: {}", job.title),
+        title: format!("Не удалось выполнить: {}", display_job_title(job)),
         body,
     }
 }
@@ -331,7 +427,7 @@ fn show_notification(app: &AppHandle, spec: &NotificationSpec) {
 mod tests {
     use super::*;
     use chrono::Utc;
-    use wingui_core::{OpOutcome, ProviderId, Version};
+    use wingui_core::{OpOutcome, PackageRef, ProviderId, Version};
     use wingui_runtime::{
         BatchKind, ExecutionLane, InterruptReason, JobError, JobProgress, Settings,
     };
@@ -443,24 +539,143 @@ mod tests {
     }
 
     #[test]
+    fn display_job_title_uses_russian_action_target_or_stripped_title() {
+        let with_target = |action: JobAction, title: &str, id: &str| JobSnapshot {
+            target: Some(PackageRef::new(provider(), id)),
+            ..job(action, title, JobState::Succeeded)
+        };
+        assert_eq!(
+            display_job_title(&with_target(
+                JobAction::Install,
+                "Install Mozilla.Firefox",
+                "Mozilla.Firefox"
+            )),
+            "Установка Mozilla.Firefox"
+        );
+        // target.id wins over the persisted English title.
+        assert_eq!(
+            display_job_title(&with_target(
+                JobAction::Uninstall,
+                "Uninstall Git.Git",
+                "7zip.7zip"
+            )),
+            "Удаление 7zip.7zip"
+        );
+        assert_eq!(
+            display_job_title(&with_target(
+                JobAction::Upgrade,
+                "Upgrade Mozilla.Firefox",
+                "Mozilla.Firefox"
+            )),
+            "Обновление Mozilla.Firefox"
+        );
+        assert_eq!(
+            display_job_title(&with_target(JobAction::Pin, "Pin Git.Git", "Git.Git")),
+            "Закрепление Git.Git"
+        );
+
+        // Without target the English prefix is stripped from the persisted title.
+        assert_eq!(
+            display_job_title(&job(
+                JobAction::Install,
+                "Install 7zip.7zip",
+                JobState::Failed
+            )),
+            "Установка 7zip.7zip"
+        );
+        assert_eq!(
+            display_job_title(&job(
+                JobAction::Uninstall,
+                "Uninstall 7zip",
+                JobState::Failed
+            )),
+            "Удаление 7zip"
+        );
+        assert_eq!(
+            display_job_title(&job(
+                JobAction::Upgrade,
+                "Upgrade Git.Git",
+                JobState::Failed
+            )),
+            "Обновление Git.Git"
+        );
+
+        // Action-wide titles.
+        assert_eq!(
+            display_job_title(&job(
+                JobAction::Export,
+                "Export anything",
+                JobState::Succeeded
+            )),
+            "Экспорт пакетов"
+        );
+        assert_eq!(
+            display_job_title(&job(
+                JobAction::Import,
+                "Import anything",
+                JobState::Succeeded
+            )),
+            "Импорт пакетов"
+        );
+        assert_eq!(
+            display_job_title(&job(
+                JobAction::RefreshSources,
+                "Refresh sources",
+                JobState::Succeeded
+            )),
+            "Обновление источников"
+        );
+
+        // Custom title without a known English prefix stays as-is; empty falls back to action.
+        assert_eq!(
+            display_job_title(&job(
+                JobAction::Install,
+                "My custom task",
+                JobState::Succeeded
+            )),
+            "My custom task"
+        );
+        assert_eq!(
+            display_job_title(&job(JobAction::Install, "   ", JobState::Succeeded)),
+            "Установка"
+        );
+
+        // Success uses the short target name; failed/cancelled use the Russian display title.
+        let succeeded = with_target(
+            JobAction::Install,
+            "Install Mozilla.Firefox",
+            "Mozilla.Firefox",
+        );
+        let spec = notification_for_event(&job_event(&succeeded), None, None, HIDDEN).unwrap();
+        assert_eq!(spec.title, "Установлено: Mozilla.Firefox");
+        let failed = job(JobAction::Uninstall, "Uninstall 7zip", JobState::Failed);
+        let spec = notification_for_event(&job_event(&failed), None, None, HIDDEN).unwrap();
+        assert_eq!(spec.title, "Не удалось выполнить: Удаление 7zip");
+        let cancelled = job(JobAction::Upgrade, "Upgrade Git.Git", JobState::Cancelled);
+        let spec = notification_for_event(&job_event(&cancelled), None, None, HIDDEN).unwrap();
+        assert_eq!(spec.title, "Отменено: Обновление Git.Git");
+    }
+
+    #[test]
     fn succeeded_single_job_uses_action_verb_and_title() {
         let cases = [
             (
                 JobAction::Install,
                 "Install Git.Git",
-                "Установлено: Install Git.Git",
+                "Установлено: Git.Git",
             ),
             (
                 JobAction::Uninstall,
                 "Uninstall Git.Git",
-                "Удалено: Uninstall Git.Git",
+                "Удалено: Git.Git",
             ),
+            (JobAction::Upgrade, "Upgrade Git.Git", "Обновлено: Git.Git"),
+            (JobAction::Pin, "Pin Git.Git", "Готово: Git.Git"),
             (
-                JobAction::Upgrade,
-                "Upgrade Git.Git",
-                "Обновлено: Upgrade Git.Git",
+                JobAction::RefreshSources,
+                "Refresh sources",
+                "Готово: Обновление источников",
             ),
-            (JobAction::Pin, "Pin Git.Git", "Готово: Pin Git.Git"),
         ];
         for (action, job_title, expected_title) in cases {
             let snapshot = job(action, job_title, JobState::Succeeded);
@@ -476,7 +691,7 @@ mod tests {
         let mut snapshot = job(JobAction::Install, "Install Git.Git", JobState::Succeeded);
         snapshot.outcome = Some(OpOutcome::installed(Version("2.47.0".into())));
         let spec = notification_for_event(&job_event(&snapshot), None, None, UNFOCUSED).unwrap();
-        assert_eq!(spec.title, "Установлено: Install Git.Git");
+        assert_eq!(spec.title, "Установлено: Git.Git");
         assert_eq!(spec.body, "Версия 2.47.0");
 
         snapshot.outcome = Some(
@@ -511,7 +726,7 @@ mod tests {
             details: None,
         });
         let spec = notification_for_event(&job_event(&snapshot), None, None, HIDDEN).unwrap();
-        assert_eq!(spec.title, "Не удалось выполнить: Install Git.Git");
+        assert_eq!(spec.title, "Не удалось выполнить: Установка Git.Git");
         assert!(spec.body.contains("Установщик завершился с ошибкой"));
         assert!(spec.body.contains("installer_failed"));
 
@@ -533,7 +748,7 @@ mod tests {
     fn cancelled_single_job_notifies() {
         let snapshot = job(JobAction::Upgrade, "Upgrade Git.Git", JobState::Cancelled);
         let spec = notification_for_event(&job_event(&snapshot), None, None, HIDDEN).unwrap();
-        assert_eq!(spec.title, "Отменено: Upgrade Git.Git");
+        assert_eq!(spec.title, "Отменено: Обновление Git.Git");
         assert_eq!(spec.body, "Операция отменена");
     }
 
@@ -785,7 +1000,7 @@ mod tests {
         let spec = tracker
             .observe(&job_event(&snapshot), HIDDEN)
             .expect("queued -> running -> succeeded notifies once");
-        assert_eq!(spec.title, "Установлено: Install Git.Git");
+        assert_eq!(spec.title, "Установлено: Git.Git");
         // A repeated/late revision of the same terminal state stays silent.
         snapshot.revision = 4;
         assert_eq!(tracker.observe(&job_event(&snapshot), HIDDEN), None);

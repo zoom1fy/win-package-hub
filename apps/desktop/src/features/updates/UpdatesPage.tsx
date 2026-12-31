@@ -14,6 +14,7 @@ import { cx } from "../../lib/cx";
 import { settle, toastError, toastSuccess } from "../../lib/feedback";
 import { formatVersion, isUnknownVersion, packageKey } from "../../lib/format";
 import { useT } from "../../lib/i18n";
+import { formatJobTitle } from "../../lib/jobTitle";
 import { useForceRefreshUpgrades, useSubmitJobMutation } from "../../lib/mutations";
 import { isCatalogUsable, useUpgrades } from "../../lib/queries";
 import { buildUpgradeAllRequest } from "../../lib/requests";
@@ -149,7 +150,7 @@ export function UpdatesPage() {
           result.deduplicated ? t("upgradeAll.dedup") : t("upgradeAll.success", { count }),
           result.batch
             ? t("activity.batchProgress", { done: result.batch.done, total: result.batch.total })
-            : result.job.title,
+            : formatJobTitle(result.job),
         );
         if (action === "all") setDeselected(new Set());
       },

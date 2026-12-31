@@ -13,6 +13,7 @@ import {
   sortVersionsNewestFirst,
 } from "../../lib/format";
 import { useT } from "../../lib/i18n";
+import { formatJobTitle } from "../../lib/jobTitle";
 import { useSubmitJobMutation } from "../../lib/mutations";
 import { usePackageDetails } from "../../lib/queries";
 import { buildUpgradeRequest } from "../../lib/requests";
@@ -141,7 +142,7 @@ export function PackageDetailsPane({ provider, selected, badges, usable }: Packa
                     onSuccess: (result) =>
                       toastSuccess(
                         result.deduplicated ? t("upgrade.dedup") : t("upgrade.success"),
-                        result.job.title,
+                        formatJobTitle(result.job),
                       ),
                     onError: (error) => toastError(error, t("upgrade.error")),
                   })

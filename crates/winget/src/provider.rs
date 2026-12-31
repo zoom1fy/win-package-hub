@@ -3,8 +3,8 @@
 //!
 //! # Scope (T3.1)
 //!
-//! * Reads: `status`, `search`, `details`, `installed`, `upgrades` and the inherent
-//!   `list_sources` helper.
+//! * Reads: `status`, `search`, `details`, `installed`, `upgrades` and `sources`
+//!   (read-only listing delegated to the inherent `list_sources` helper).
 //! * Mutations through the COM mutation worker: `install`, `uninstall`, `upgrade` with
 //!   progress, cancellation, correlation data (`{"job_id": ...}`), a per-job temporary
 //!   installer log (`%TEMP%\wingui-logs\<job_id>.log`) and typed error mapping.
@@ -220,8 +220,9 @@ impl WingetProvider {
 
     /// Lists the configured winget sources mapped to [`wingui_core::SourceInfo`].
     ///
-    /// Inherent helper for the runtime and future source management (T2.2/T5.1); it is
-    /// not part of the [`PackageProvider`] trait yet.
+    /// Read-only: only enumerates the configured sources (winget COM
+    /// `PackageCatalogReference` list); adding, removing or refreshing sources is owned by
+    /// T5.1. [`PackageProvider::sources`] delegates here.
     pub async fn list_sources(&self) -> Result<Vec<SourceInfo>, ProviderError> {
         let provider = &self.inner.id;
         let run = async {
@@ -917,6 +918,11 @@ impl PackageProvider for WingetProvider {
             Ok(mapper::map_upgrade_hits(provider, hits.items))
         };
         with_timeout("upgrades", UPGRADES_TIMEOUT, run).await
+    }
+
+    async fn sources(&self) -> Result<Vec<SourceInfo>, ProviderError> {
+        // Read-only listing; reuses the inherent `list_sources` (COM catalog list).
+        self.list_sources().await
     }
 
     async fn install(

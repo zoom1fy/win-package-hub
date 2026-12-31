@@ -118,6 +118,61 @@ async fn provider_errors_map_to_api_errors() {
 }
 
 #[tokio::test]
+async fn list_sources_command_returns_fake_source_and_maps_errors() {
+    let env = env();
+
+    let sources = commands::list_sources_impl(&env.svc, "fake")
+        .await
+        .expect("list fake sources");
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].id, "fake");
+    assert_eq!(sources[0].name, "fake");
+    assert_eq!(sources[0].kind, "fake");
+    assert_eq!(sources[0].argument, None);
+    assert!(!sources[0].explicit);
+
+    // Wire shape matches core `SourceInfo`: `kind` is serialized as `type`.
+    let json = serde_json::to_value(&sources[0]).expect("serialize source");
+    assert_eq!(json["id"], "fake");
+    assert_eq!(json["name"], "fake");
+    assert_eq!(json["type"], "fake");
+    assert!(json.get("kind").is_none());
+    assert_eq!(json["argument"], serde_json::Value::Null);
+    assert_eq!(json["explicit"], false);
+
+    // The reported source name is accepted by search as a source filter.
+    let filtered = commands::search_packages_impl(
+        &env.svc,
+        SearchRequestDto {
+            provider: "fake".into(),
+            query: SearchQueryDto {
+                text: "git".into(),
+                sources: Some(vec!["fake".into()]),
+                limit: 10,
+                exact_id: false,
+            },
+        },
+    )
+    .await
+    .expect("search with fake source");
+    assert_eq!(filtered.hits.len(), 1);
+    assert_eq!(filtered.hits[0].package.id, "Git.Git");
+
+    let unknown = commands::list_sources_impl(&env.svc, "winget")
+        .await
+        .unwrap_err();
+    assert_eq!(unknown.code, "provider_not_found");
+    assert!(!unknown.retryable);
+    assert!(unknown.message.contains("winget"));
+
+    let invalid = commands::list_sources_impl(&env.svc, "bad provider!")
+        .await
+        .unwrap_err();
+    assert_eq!(invalid.code, "invalid_request");
+    assert!(!invalid.retryable);
+}
+
+#[tokio::test]
 async fn catalog_commands_work_with_fake_provider() {
     let env = env();
 

@@ -105,8 +105,55 @@ const PHASE_KEYS: Record<PhaseDto, MessageKey> = {
   finalizing: "job.phase.finalizing",
 };
 
-export function jobPhaseLabel(t: Translator, phase: PhaseDto | null | undefined): string | null {
-  return phase ? t(PHASE_KEYS[phase]) : null;
+type ActionPhase = "install" | "uninstall" | "upgrade" | "other";
+
+function actionPhase(action: JobActionDto | null | undefined): ActionPhase {
+  switch (action) {
+    case "install":
+      return "install";
+    case "uninstall":
+      return "uninstall";
+    case "upgrade":
+      return "upgrade";
+    default:
+      return "other";
+  }
+}
+
+const INSTALLING_KEYS: Record<ActionPhase, MessageKey> = {
+  install: "job.phase.installing.install",
+  uninstall: "job.phase.installing.uninstall",
+  upgrade: "job.phase.installing.upgrade",
+  other: "job.phase.installing.other",
+};
+
+const FINALIZING_KEYS: Record<ActionPhase, MessageKey> = {
+  install: "job.phase.finalizing.install",
+  uninstall: "job.phase.finalizing.uninstall",
+  upgrade: "job.phase.finalizing.upgrade",
+  other: "job.phase.finalizing.other",
+};
+
+/**
+ * Localised phase label. `installing`/`finalizing` depend on the job action: for
+ * uninstall the phase is «Удаление»/«Завершение удаления», for upgrade «Обновление»/
+ * «Завершение обновления», for install «Установка»/«Завершение установки»; other
+ * actions fall back to neutral «Выполнение»/«Завершение».
+ */
+export function jobPhaseLabel(
+  t: Translator,
+  phase: PhaseDto | null | undefined,
+  action?: JobActionDto | null,
+): string | null {
+  if (!phase) return null;
+  switch (phase) {
+    case "installing":
+      return t(INSTALLING_KEYS[actionPhase(action)]);
+    case "finalizing":
+      return t(FINALIZING_KEYS[actionPhase(action)]);
+    default:
+      return t(PHASE_KEYS[phase]);
+  }
 }
 
 const BATCH_STATE_KEYS: Record<BatchStateDto, MessageKey> = {

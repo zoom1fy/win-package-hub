@@ -69,10 +69,45 @@ describe("AppLayout sidebar", () => {
     expect(providerLink).toHaveAttribute("href", "/sources");
     expect(within(providerLink).getByText(/Готов · 1\.0\.0/)).toBeInTheDocument();
 
-    // Job dock surfaces the active jobs.
+    // Job dock surfaces the active jobs (Russian display title, not persisted English).
     expect(screen.getByText("Активные задачи: 2")).toBeInTheDocument();
-    expect(screen.getByText(/Install Git\.Git · 25%/)).toBeInTheDocument();
+    expect(screen.getByText(/Установка Git\.Git · 25%/)).toBeInTheDocument();
+    expect(screen.queryByText(/Install Git\.Git/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Открыть" })).toBeInTheDocument();
+  });
+
+  it("shows the short provider name for winget and keeps the full name in title/aria-label", () => {
+    useSessionStore.getState().hydrateFromSnapshot(
+      makeSnapshot({
+        seq: 1,
+        providers: [
+          makeProvider({
+            id: "winget",
+            status: {
+              state: "ready",
+              id: "winget",
+              name: "Windows Package Manager",
+              version: "1.30.320",
+              cli_available: true,
+            },
+          }),
+        ],
+      }),
+    );
+    vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+    vi.spyOn(api, "listInstalled").mockResolvedValue([]);
+    renderLayout();
+
+    const providerLink = screen.getByRole("link", {
+      name: "Провайдер: Windows Package Manager — Готов",
+    });
+    expect(providerLink).toHaveAttribute("href", "/sources");
+    expect(providerLink).toHaveAttribute("title", "Windows Package Manager 1.30.320");
+    // Not truncated: the short id is displayed, the full name is the tooltip.
+    const name = within(providerLink).getByText("winget");
+    expect(name).toHaveAttribute("title", "Windows Package Manager");
+    expect(within(providerLink).getByText("Готов · 1.30.320")).toBeInTheDocument();
+    expect(within(providerLink).queryByText(/Windows Package/)).not.toBeInTheDocument();
   });
 
   it("hides the helper indicator while the helper is inactive", () => {
@@ -163,7 +198,8 @@ describe("AppLayout sidebar", () => {
 
     const dock = screen.getByRole("region", { name: "Активность" });
     expect(within(dock).getByText("Ожидание подтверждения UAC…")).toBeInTheDocument();
-    expect(within(dock).getByText("Install Git.Git")).toBeInTheDocument();
+    expect(within(dock).getByText("Установка Git.Git")).toBeInTheDocument();
+    expect(within(dock).queryByText("Install Git.Git")).not.toBeInTheDocument();
     expect(dock.querySelector(".spinner")).not.toBeNull();
     const progress = within(dock).getByRole("progressbar");
     expect(progress.className).toContain("progress--indeterminate");

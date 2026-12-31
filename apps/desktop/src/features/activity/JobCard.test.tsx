@@ -486,4 +486,51 @@ describe("JobCard", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Повторить" })).not.toBeInTheDocument();
   });
+
+  it("renders the Russian job title and action-aware installing/finalizing phases", () => {
+    const uninstall = makeJob({
+      id: "job-uninstall-phase",
+      action: "uninstall",
+      target: fakeRef("7zip.7zip"),
+      title: "Uninstall 7zip.7zip",
+      state: "running",
+      progress: { phase: "installing", fraction: 0.5, updated_at: "2026-12-31T10:00:02Z" },
+    });
+    const uninstallView = renderWithProviders(<JobCard job={uninstall} />, { withRouter: false });
+    expect(screen.getByRole("article", { name: "Удаление 7zip.7zip" })).toBeInTheDocument();
+    expect(screen.queryByText("Install 7zip.7zip")).not.toBeInTheDocument();
+    expect(uninstallView.container.querySelector(".job-card__progress-meta")).toHaveTextContent(
+      "Удаление",
+    );
+    uninstallView.unmount();
+
+    const upgrade = makeJob({
+      id: "job-upgrade-phase",
+      action: "upgrade",
+      target: fakeRef("Git.Git"),
+      title: "Upgrade Git.Git",
+      state: "running",
+      progress: { phase: "finalizing", fraction: 1, updated_at: "2026-12-31T10:00:03Z" },
+    });
+    const upgradeView = renderWithProviders(<JobCard job={upgrade} />, { withRouter: false });
+    expect(screen.getByRole("article", { name: "Обновление Git.Git" })).toBeInTheDocument();
+    expect(upgradeView.container.querySelector(".job-card__progress-meta")).toHaveTextContent(
+      "Завершение обновления",
+    );
+    upgradeView.unmount();
+
+    const install = makeJob({
+      id: "job-install-phase",
+      action: "install",
+      target: fakeRef("Mozilla.Firefox"),
+      title: "Install Mozilla.Firefox",
+      state: "running",
+      progress: { phase: "installing", updated_at: "2026-12-31T10:00:04Z" },
+    });
+    const installView = renderWithProviders(<JobCard job={install} />, { withRouter: false });
+    expect(screen.getByRole("article", { name: "Установка Mozilla.Firefox" })).toBeInTheDocument();
+    expect(installView.container.querySelector(".job-card__progress-meta")).toHaveTextContent(
+      "Установка",
+    );
+  });
 });

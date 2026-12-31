@@ -189,6 +189,50 @@ async fn demo_catalog_exposes_packages_installed_and_upgrades() {
 }
 
 #[tokio::test]
+async fn sources_report_fake_catalog_sources() {
+    let demo = FakeProvider::demo();
+    let sources = demo.sources().await.unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].id, "fake");
+    assert_eq!(sources[0].name, "fake");
+    assert_eq!(sources[0].kind, "fake");
+    assert_eq!(sources[0].argument, None);
+    assert!(!sources[0].explicit);
+
+    // Sources reported by `sources()` are accepted by `search(SearchQuery::sources)`.
+    assert_eq!(
+        demo.search(SearchQuery::new("git").with_sources(["fake"]))
+            .await
+            .unwrap()
+            .hits
+            .len(),
+        1
+    );
+
+    // An empty catalog still reports the provider's default source.
+    let empty = FakeProvider::new(ProviderId::new("empty").unwrap());
+    let empty_sources = empty.sources().await.unwrap();
+    assert_eq!(empty_sources.len(), 1);
+    assert_eq!(empty_sources[0].name, "empty");
+
+    // Custom catalogs with explicit package sources report every distinct source.
+    let custom = FakeProvider::new(ProviderId::new("custom").unwrap())
+        .with_package(FakePackage::new("Vendor.Tool", "Vendor Tool", "1.0").with_source("winget"))
+        .with_package(
+            FakePackage::new("Vendor.Store", "Vendor Store", "1.0").with_source("msstore"),
+        )
+        .with_package(FakePackage::new("Local.Tool", "Local Tool", "1.0"));
+    let names: Vec<String> = custom
+        .sources()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|source| source.name)
+        .collect();
+    assert_eq!(names, ["custom", "msstore", "winget"]);
+}
+
+#[tokio::test]
 async fn default_install_uninstall_upgrade_mutations() {
     let fake = FakeProvider::demo();
 

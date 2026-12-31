@@ -11,7 +11,7 @@ use wingui_core::{
     Capabilities, InstallRequest, InstallScope, InstallScopeInfo, InstalledPackage, JobId,
     LogStream, OpCtx, OpOutcome, PackageDetails, PackageProvider, PackageRef, PackageSummary,
     Phase, ProgressEvent, ProviderError, ProviderId, ProviderInfo, ProviderStatus, SearchQuery,
-    SearchResult, UninstallRequest, UpgradeCandidate, UpgradeRequest, Version,
+    SearchResult, SourceInfo, UninstallRequest, UpgradeCandidate, UpgradeRequest, Version,
 };
 
 /// One step of a scripted fake mutation.
@@ -315,7 +315,7 @@ struct FakeState {
 /// In-memory fake [`PackageProvider`] for tests, demos and the fake desktop mode.
 ///
 /// * **Catalog** — a list of [`FakePackage`]s (see [`FakeProvider::demo`]); `search`,
-///   `details`, `installed` and `upgrades` are computed from it.
+///   `details`, `installed`, `upgrades` and `sources` are computed from it.
 /// * **Mutations** — `install`/`uninstall`/`upgrade` validate the request, run the next
 ///   queued script (or the default behaviour: optional delay, a fixed set of progress
 ///   events, log lines, then the state change), honour cancellation and update the
@@ -1183,6 +1183,43 @@ impl PackageProvider for FakeProvider {
             tokio::time::sleep(read_delay).await;
         }
         Ok(candidates)
+    }
+
+    async fn sources(&self) -> Result<Vec<SourceInfo>, ProviderError> {
+        // The fake catalog lives on the provider's default source (`fake` for the demo
+        // provider); packages with an explicit `source` add their own source entry. Every
+        // returned `name` is accepted by `search(SearchQuery::sources)`.
+        let state = self.lock();
+        let default_source = self.id.as_str().to_owned();
+        let mut names: Vec<String> = Vec::new();
+        for package in &state.packages {
+            let name = package.source.as_deref().unwrap_or(&default_source);
+            if !names.iter().any(|existing| existing == name) {
+                names.push(name.to_owned());
+            }
+        }
+        if names.is_empty() {
+            // An empty catalog still has the provider's default source.
+            names.push(default_source.clone());
+        }
+        // Default source first, remaining sources alphabetically for deterministic output.
+        names.sort_by(|left, right| {
+            let left_default = left == &default_source;
+            let right_default = right == &default_source;
+            right_default
+                .cmp(&left_default)
+                .then_with(|| left.cmp(right))
+        });
+        Ok(names
+            .into_iter()
+            .map(|name| SourceInfo {
+                id: name.clone(),
+                name,
+                kind: "fake".to_owned(),
+                argument: None,
+                explicit: false,
+            })
+            .collect())
     }
 
     async fn install(

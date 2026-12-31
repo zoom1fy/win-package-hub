@@ -20,6 +20,7 @@ import { formatDateTime, formatDurationMs, durationBetween, formatShortDateTime 
 import { useT, type Translator } from "../../lib/i18n";
 import { api } from "../../lib/ipc";
 import { jobActionIcon, jobActionLabel, jobStateLabel } from "../../lib/jobLabels";
+import { formatJobTitle } from "../../lib/jobTitle";
 import { queryKeys } from "../../lib/queryClient";
 import { agreementsKind, canAgreementsRetry, canElevatedRetry } from "../../lib/requests";
 import { isHelperLostJob } from "../../stores/jobs";
@@ -76,6 +77,7 @@ function HistoryRow({ job, expanded, logOpen, onToggle, onToggleLog }: HistoryRo
   const duration = job.finished_at
     ? durationBetween(job.started_at ?? job.created_at, job.finished_at)
     : null;
+  const displayTitle = formatJobTitle(job);
   const metaParts = [
     job.target?.id ?? null,
     formatShortDateTime(job.created_at),
@@ -108,7 +110,7 @@ function HistoryRow({ job, expanded, logOpen, onToggle, onToggleLog }: HistoryRo
         </span>
         <span className="history-row__main">
           <span className="history-row__title-line">
-            <span className="history-row__title">{job.title}</span>
+            <span className="history-row__title">{displayTitle}</span>
             <JobStateBadge state={job.state} />
           </span>
           <span className="history-row__meta">{metaParts.join(" · ")}</span>

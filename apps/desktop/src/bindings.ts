@@ -27,6 +27,8 @@ export const commands = {
 	listInstalled: (req: ListInstalledRequestDto, options?: InvokeOptions) => typedError<InstalledPackageDto[], ApiError>(__TAURI_INVOKE("list_installed", { req }, options)),
 	/** Lists available upgrades (`req.provider` filters by provider, `req.force` bypasses the cache). */
 	listUpgrades: (req: ListUpgradesRequestDto, options?: InvokeOptions) => typedError<UpgradeCandidateDto[], ApiError>(__TAURI_INVOKE("list_upgrades", { req }, options)),
+	/** Lists the configured package sources of `provider` (read-only). */
+	listSources: (provider: string, options?: InvokeOptions) => typedError<SourceInfoDto[], ApiError>(__TAURI_INVOKE("list_sources", { provider }, options)),
 	/** Runs the health check of `provider` and returns its fresh status. */
 	refreshProviderStatus: (provider: string, options?: InvokeOptions) => typedError<ProviderStatusDto, ApiError>(__TAURI_INVOKE("refresh_provider_status", { provider }, options)),
 	/** Stops the elevated helper and returns the resulting state. */
@@ -899,6 +901,25 @@ export type SettingsDto = {
 	history: HistorySettingsDto,
 	/**  Diagnostics preferences. */
 	advanced: AdvancedSettingsDto,
+};
+
+/**
+ *  A configured package source of a provider (read-only listing).
+ * 
+ *  JSON mirrors [`wingui_core::SourceInfo`]: `{ "id", "name", "type", "argument", "explicit" }`
+ *  (`kind` is serialized as `type`). `name` is the value accepted by `SearchQueryDto.sources`.
+ */
+export type SourceInfoDto = {
+	/**  Source identifier (for example `winget` or `msstore`). */
+	id: string,
+	/**  Human-readable source name (what search filters and package refs report). */
+	name: string,
+	/**  Provider-specific source type (for example a winget source type GUID/name). */
+	type: string,
+	/**  Provider-specific source argument (URL, path, or similar), when present. */
+	argument?: string | null,
+	/**  `true` when the source was explicitly configured by the user. */
+	explicit: boolean,
 };
 
 /**

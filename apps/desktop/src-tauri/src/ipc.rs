@@ -27,8 +27,8 @@ use specta::Type;
 use wingui_core::{
     BatchId, Capabilities, InstallMode, InstallRequest, InstallScope, InstallScopeInfo,
     InstalledPackage, JobId, OpOutcome, PackageDetails, PackageRef, PackageSummary, Phase,
-    ProviderId, ProviderInfo, ProviderStatus, SearchQuery, SearchResult, UninstallRequest,
-    UpgradeCandidate, UpgradeRequest, Version,
+    ProviderId, ProviderInfo, ProviderStatus, SearchQuery, SearchResult, SourceInfo,
+    UninstallRequest, UpgradeCandidate, UpgradeRequest, Version,
 };
 use wingui_runtime::{
     AdvancedSettings, AppError, AppEvent, AppSnapshot, BatchKind, BatchSnapshot, BatchState,
@@ -274,6 +274,37 @@ impl From<Capabilities> for CapabilitiesDto {
             export_import: value.export_import,
             source_management: value.source_management,
             rich_progress: value.rich_progress,
+        }
+    }
+}
+
+/// A configured package source of a provider (read-only listing).
+///
+/// JSON mirrors [`wingui_core::SourceInfo`]: `{ "id", "name", "type", "argument", "explicit" }`
+/// (`kind` is serialized as `type`). `name` is the value accepted by `SearchQueryDto.sources`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SourceInfoDto {
+    /// Source identifier (for example `winget` or `msstore`).
+    pub id: String,
+    /// Human-readable source name (what search filters and package refs report).
+    pub name: String,
+    /// Provider-specific source type (for example a winget source type GUID/name).
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Provider-specific source argument (URL, path, or similar), when present.
+    pub argument: Option<String>,
+    /// `true` when the source was explicitly configured by the user.
+    pub explicit: bool,
+}
+
+impl From<SourceInfo> for SourceInfoDto {
+    fn from(value: SourceInfo) -> Self {
+        Self {
+            id: value.id,
+            name: value.name,
+            kind: value.kind,
+            argument: value.argument,
+            explicit: value.explicit,
         }
     }
 }
@@ -2229,6 +2260,28 @@ mod tests {
             SubmitRequest::try_from(bad_version).unwrap_err().code,
             "invalid_request"
         );
+    }
+
+    #[test]
+    fn source_info_dto_matches_core_wire_shape() {
+        let source = SourceInfo {
+            id: "winget".into(),
+            name: "winget".into(),
+            kind: "Microsoft.PreIndexed.Package".into(),
+            argument: Some("https://cdn.winget.microsoft.com/cache".into()),
+            explicit: true,
+        };
+        let dto = SourceInfoDto::from(source.clone());
+        let json = serde_json::to_value(&dto).unwrap();
+        assert_eq!(json["id"], "winget");
+        assert_eq!(json["name"], "winget");
+        assert_eq!(json["type"], "Microsoft.PreIndexed.Package");
+        assert!(json.get("kind").is_none());
+        assert_eq!(json["argument"], "https://cdn.winget.microsoft.com/cache");
+        assert_eq!(json["explicit"], true);
+        assert_eq!(serde_json::to_value(&source).unwrap(), json);
+        let parsed: SourceInfoDto = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(parsed, dto);
     }
 
     #[test]

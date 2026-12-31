@@ -3,6 +3,7 @@ import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { settle, toastError, toastHelperActionError, toastSuccess } from "../lib/feedback";
 import { useT } from "../lib/i18n";
+import { formatJobTitle } from "../lib/jobTitle";
 import { useHelperRestartMutation, useRefreshCatalogLists } from "../lib/mutations";
 import { isHelperLostJob, useJobsStore } from "../stores/jobs";
 import { selectPrimaryProviderId, useSessionStore } from "../stores/session";
@@ -57,7 +58,7 @@ export function HelperLostBanner() {
       <div className="helper-lost-banner__body">
         <div className="helper-lost-banner__title">{t("helper.lostBanner.title")}</div>
         <div className="helper-lost-banner__text">
-          {t("helper.lostBanner.text", { title: lostJob.title })}
+          {t("helper.lostBanner.text", { title: formatJobTitle(lostJob) })}
         </div>
       </div>
       <div className="helper-lost-banner__actions">

@@ -195,7 +195,15 @@ describe("data_changed scope → query invalidation mapping", () => {
     expect(queryKeys.installed("fake")[0]).toBe("installed");
     expect(queryKeys.upgrades("fake")[0]).toBe("upgrades");
     expect(queryKeys.history({ state: "failed" })[0]).toBe("history");
-    expect(queryKeys.search("fake", "git")).toEqual(["search", "fake", "git"]);
+    expect(queryKeys.search("fake", "git")).toEqual(["search", "fake", "git", null]);
+    expect(queryKeys.search("winget", "git", ["winget"])).toEqual([
+      "search",
+      "winget",
+      "git",
+      ["winget"],
+    ]);
+    expect(queryKeys.sources("winget")).toEqual(["sources", "winget"]);
+    expect(queryKeys.sources("winget")[0]).toBe("sources");
     expect(queryKeys.details("fake", "fake:git.git@")).toEqual(["details", "fake", "fake:git.git@"]);
     expect(queryKeys.jobLog("job-1")).toEqual(["jobLog", "job-1"]);
   });
