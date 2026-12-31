@@ -75,7 +75,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   пакет удалён.
 - **Выход:** подтверждённая стратегия мутаций и конкурентности для провайдера.
 
-### T0.4. Spike протокола helper'а (без UAC) — `[ ]`
+### T0.4. Spike протокола helper'а (без UAC) — `[~]`
 - **Зависимости:** T0.1.
 - **Задача:** спроектировать `helper-proto` (ClientMsg/ServerMsg, фрейминг u32+JSON,
   лимит 1 МиБ, handshake с protocol/app_version/nonce), реализовать базовый named pipe
@@ -92,7 +92,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 
 ## Фаза 1. Каркас приложения (FakeProvider)
 
-### T1.1. Крейт `core` — `[ ]`
+### T1.1. Крейт `core` — `[x]`
 - **Зависимости:** T0.1.
 - **Задача:** реализовать доменные типы из `architecture.md` §4: `ProviderId`,
   `PackageRef`, `Version`, `InstallScope`, `InstallMode`, `InstallRequest`,
@@ -106,7 +106,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 - **Проверка:** `cargo test -p wingui-core`, clippy/fmt.
 - **Выход:** стабильный контракт, от которого зависят runtime и winget.
 
-### T1.2. Runtime: очередь, события, настройки, история + `testkit` — `[ ]`
+### T1.2. Runtime: очередь, события, настройки, история + `testkit` — `[~]`
 - **Зависимости:** T1.1.
 - **Задача:** реализовать `runtime`: `ProviderRegistry`, `EventBus` (`EventEnvelope`,
   `AppEvent`, `seq`), `JobQueue` (FIFO, одна мутация, состояния job'а, `revision`,
@@ -372,4 +372,5 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 
 | Дата | Пункт | Результат проверки | Коммит |
 |---|---|---|---|
-| 2026-12-31 | T0.1 | `cargo check --workspace` — ok (placeholders) | — |
+| 2026-12-31 | T0.1 | `cargo check --workspace` — ok (placeholders) | fd18305 |
+| 2026-12-31 | T1.1 | `cargo test -p wingui-core` — 34 passed; clippy/fmt ok | см. `feat(core)` |
