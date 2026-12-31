@@ -44,7 +44,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   `docs/architecture.md`, этот план.
 - **Проверка:** `cargo check --workspace` — зелёный до реализации.
 
-### T0.2. Winget COM: привязки и read-only PoC — `[~]`
+### T0.2. Winget COM: привязки и read-only PoC — `[x]`
 - **Зависимости:** T0.1.
 - **Задача:** скачать/зафиксировать `Microsoft.Management.Deployment.winmd` из NuGet
   `Microsoft.WindowsPackageManager.ComInterop 1.29.380` (или проверенный эквивалент),
@@ -60,7 +60,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   `installed --limit 10`; `cargo test -p wingui-winget`; clippy/fmt.
 - **Выход:** рабочий read-only доступ к winget через COM без CLI-парсинга.
 
-### T0.3. Winget COM: мутации, прогресс, отмена, конкурентность — `[ ]`
+### T0.3. Winget COM: мутации, прогресс, отмена, конкурентность — `[~]`
 - **Зависимости:** T0.2.
 - **Задача:** в PoC/провайдере реализовать `InstallPackageAsync`/`UninstallPackageAsync`/
   `UpgradePackageAsync` с прогрессом (`InstallProgress`), `Cancel()`, маппингом
@@ -374,4 +374,5 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 |---|---|---|---|
 | 2026-12-31 | T0.1 | `cargo check --workspace` — ok (placeholders) | fd18305 |
 | 2026-12-31 | T1.1 | `cargo test -p wingui-core` — 34 passed; clippy/fmt ok | 733724f |
-| 2026-12-31 | T0.4 | proto 29 + platform-win 14 + helper 12 tests passed; clippy/fmt ok; manifest requireAdministrator в exe; UAC-смоук manual (T4.4) | см. `feat(helper)` |
+| 2026-12-31 | T0.4 | proto 29 + platform-win 14 + helper 12 tests passed; clippy/fmt ok; manifest requireAdministrator в exe; UAC-смоук manual (T4.4) | 3559e54 |
+| 2026-12-31 | T0.2 | winget COM read PoC: version/sources/search/installed/upgrades работают; live-тест ok; WinMD обязателен рядом с exe; 8 unit + live; clippy/fmt ok | см. `feat(winget-com)` |

@@ -1,0 +1,11 @@
+[package]
+name = "winget-bindgen"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+sha2 = "0.10"
+windows-bindgen = "=0.104.0"
