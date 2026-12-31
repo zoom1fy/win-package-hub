@@ -1926,11 +1926,40 @@ mod tests {
 
         let invalid = PackageRefDto {
             provider: "fake".into(),
-            id: "bad id with spaces".into(),
+            id: "bad\nid".into(),
             source: None,
         };
         let error = PackageRef::try_from(invalid).unwrap_err();
         assert_eq!(error.code, "invalid_request");
+
+        // ARP-style ids (inner spaces, backslashes, braces, non-ASCII) pass DTO validation.
+        let arp_dto = PackageRefDto {
+            provider: "winget".into(),
+            id: r"ARP\Machine\X64\Приложение 2_is1".into(),
+            source: None,
+        };
+        let arp = PackageRef::try_from(arp_dto.clone()).expect("ARP id must be valid");
+        assert_eq!(PackageRefDto::from(arp), arp_dto);
+
+        // The source and provider keep strict ASCII rules.
+        let bad_source = PackageRefDto {
+            provider: "winget".into(),
+            id: r"ARP\Machine\X64\App Name_is1".into(),
+            source: Some("bad source".into()),
+        };
+        assert_eq!(
+            PackageRef::try_from(bad_source).unwrap_err().code,
+            "invalid_request"
+        );
+        let bad_provider = PackageRefDto {
+            provider: "bad provider".into(),
+            id: "Git.Git".into(),
+            source: None,
+        };
+        assert_eq!(
+            PackageRef::try_from(bad_provider).unwrap_err().code,
+            "invalid_request"
+        );
     }
 
     #[test]

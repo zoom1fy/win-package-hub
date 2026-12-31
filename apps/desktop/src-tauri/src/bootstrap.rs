@@ -4,9 +4,10 @@
 //!
 //! # Environment variables
 //!
-//! * `WINGUI_FAKE_PROVIDER` — the fake provider is enabled unless this is `0`/`false`/`off`/`no`
-//!   (default: enabled, so the shell is usable before the real winget provider lands in T2.2).
-//!   When disabled, the service starts with an empty provider registry.
+//! * `WINGUI_FAKE_PROVIDER` — when set to `1`, `true`, `on` or `yes` (case-insensitive,
+//!   surrounding whitespace ignored), the fake provider ([`FakeProvider::demo`] with artificial
+//!   delays) is registered for development/demo runs. Any other value (unset, `0`, `false`,
+//!   `off`, `no`, ...) selects the real [`WingetProvider`], which is the default.
 //! * `WINGUI_DATA_DIR` — overrides the data directory (`%LOCALAPPDATA%\com.wingui.desktop`
 //!   by default); relative values are resolved against the process working directory.
 //! * `WINGUI_LOG` — tracing filter (for example `info`, `debug`, `wingui_desktop_lib=trace`);
@@ -21,6 +22,7 @@ use tauri::{AppHandle, Manager};
 use tracing_subscriber::EnvFilter;
 use wingui_runtime::{AppError, AppService};
 use wingui_testkit::FakeProvider;
+use wingui_winget::WingetProvider;
 
 use crate::commands::show_main_window;
 use crate::events::spawn_event_pump;
@@ -44,10 +46,12 @@ pub const WINDOW_FALLBACK_DELAY: Duration = Duration::from_secs(3);
 /// Which providers [`create_service`] registers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RuntimeMode {
-    /// [`FakeProvider::demo`] with artificial delays (default; no winget access).
+    /// Real [`WingetProvider`] (default; lazy, no winget access until the background health
+    /// check started by [`AppService::start`]).
+    Winget,
+    /// [`FakeProvider::demo`] with artificial delays (`WINGUI_FAKE_PROVIDER=1`; no winget access).
     Fake,
-    /// No providers registered (used to verify the empty-registry path; the real winget
-    /// provider is wired in T2.2).
+    /// No providers registered (kept for tests of the empty-registry path).
     NoProviders,
 }
 
@@ -55,6 +59,7 @@ impl RuntimeMode {
     /// Stable lowercase name for logs.
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Winget => "winget",
             Self::Fake => "fake",
             Self::NoProviders => "no-providers",
         }
@@ -76,20 +81,21 @@ pub fn init_tracing() {
 
 /// Resolves the runtime mode from the `WINGUI_FAKE_PROVIDER` value.
 ///
-/// The fake provider is the default: only an explicit `0`, `false`, `off` or `no`
-/// (case-insensitive, surrounding whitespace ignored) disables it.
+/// The real winget provider is the default. Only an explicit `1`, `true`, `on` or `yes`
+/// (case-insensitive, surrounding whitespace ignored) selects the fake provider; any other
+/// value (unset, `0`, `false`, `off`, `no`, ...) keeps [`RuntimeMode::Winget`].
 pub fn resolve_runtime_mode(value: Option<&str>) -> RuntimeMode {
-    let disabled = value.is_some_and(|value| {
+    let fake = value.is_some_and(|value| {
         let value = value.trim();
-        value.eq_ignore_ascii_case("0")
-            || value.eq_ignore_ascii_case("false")
-            || value.eq_ignore_ascii_case("off")
-            || value.eq_ignore_ascii_case("no")
+        value.eq_ignore_ascii_case("1")
+            || value.eq_ignore_ascii_case("true")
+            || value.eq_ignore_ascii_case("on")
+            || value.eq_ignore_ascii_case("yes")
     });
-    if disabled {
-        RuntimeMode::NoProviders
-    } else {
+    if fake {
         RuntimeMode::Fake
+    } else {
+        RuntimeMode::Winget
     }
 }
 
@@ -104,10 +110,14 @@ pub fn resolve_data_dir(env_override: Option<&OsStr>, default_dir: &Path) -> Pat
 
 /// Builds the runtime [`AppService`] for `data_dir`.
 ///
+/// * [`RuntimeMode::Winget`] registers the real [`WingetProvider`]. `WingetProvider::new()`
+///   is lazy (no COM/CLI work and no failure without winget); the background health check
+///   spawned by [`AppService::start`] reports `Ready` or `Degraded`/`Unavailable` with a
+///   reason code, and the UI shows its provider gate accordingly.
 /// * [`RuntimeMode::Fake`] registers [`FakeProvider::demo`] with [`FAKE_MUTATION_DELAY`] and
 ///   [`FAKE_STEP_DELAY`], so install/uninstall/upgrade jobs animate progress for about a
 ///   second (250 ms start delay + 9 progress steps × 50 ms).
-/// * [`RuntimeMode::NoProviders`] registers nothing (the real winget provider arrives in T2.2).
+/// * [`RuntimeMode::NoProviders`] registers nothing (empty-registry path, tests).
 ///
 /// Progress coalescing and refresh debounce are tuned for UI-friendly event rates.
 pub fn create_service(
@@ -118,6 +128,7 @@ pub fn create_service(
         .with_progress_interval(PROGRESS_INTERVAL)
         .with_refresh_debounce(REFRESH_DEBOUNCE);
     let builder = match mode {
+        RuntimeMode::Winget => builder.with_provider(Arc::new(WingetProvider::new())),
         RuntimeMode::Fake => {
             let fake = FakeProvider::demo().with_delay(FAKE_MUTATION_DELAY);
             fake.set_step_delay(FAKE_STEP_DELAY);
@@ -154,14 +165,13 @@ pub fn setup(
     tracing::info!(
         runtime_mode = mode.as_str(),
         data_dir = %data_dir.display(),
+        provider = match mode {
+            RuntimeMode::Winget => "winget",
+            RuntimeMode::Fake => "fake",
+            RuntimeMode::NoProviders => "none",
+        },
         "wingui runtime initialized"
     );
-    if mode == RuntimeMode::NoProviders {
-        tracing::warn!(
-            "WINGUI_FAKE_PROVIDER is disabled and no real provider is wired yet; \
-             the provider list is empty until T2.2"
-        );
-    }
     if let Some(warning) = svc.settings_load_warning() {
         tracing::warn!(%warning, "settings were reset after a load problem");
     }
@@ -228,19 +238,31 @@ mod tests {
     use std::ffi::OsString;
 
     #[test]
-    fn runtime_mode_defaults_to_fake_and_disables_on_explicit_zero() {
-        assert_eq!(resolve_runtime_mode(None), RuntimeMode::Fake);
-        assert_eq!(resolve_runtime_mode(Some("")), RuntimeMode::Fake);
-        assert_eq!(resolve_runtime_mode(Some("1")), RuntimeMode::Fake);
-        assert_eq!(resolve_runtime_mode(Some("yes")), RuntimeMode::Fake);
-        assert_eq!(resolve_runtime_mode(Some("0")), RuntimeMode::NoProviders);
-        assert_eq!(resolve_runtime_mode(Some(" 0 ")), RuntimeMode::NoProviders);
+    fn runtime_mode_defaults_to_winget_and_enables_fake_on_truthy_values() {
+        assert_eq!(resolve_runtime_mode(None), RuntimeMode::Winget);
+        assert_eq!(resolve_runtime_mode(Some("")), RuntimeMode::Winget);
+        assert_eq!(resolve_runtime_mode(Some("   ")), RuntimeMode::Winget);
+        assert_eq!(resolve_runtime_mode(Some("0")), RuntimeMode::Winget);
+        assert_eq!(resolve_runtime_mode(Some(" 0 ")), RuntimeMode::Winget);
+        assert_eq!(resolve_runtime_mode(Some("false")), RuntimeMode::Winget);
+        assert_eq!(resolve_runtime_mode(Some("OFF")), RuntimeMode::Winget);
+        assert_eq!(resolve_runtime_mode(Some("No")), RuntimeMode::Winget);
+        assert_eq!(resolve_runtime_mode(Some("off")), RuntimeMode::Winget);
         assert_eq!(
-            resolve_runtime_mode(Some("false")),
-            RuntimeMode::NoProviders
+            resolve_runtime_mode(Some("something-else")),
+            RuntimeMode::Winget
         );
-        assert_eq!(resolve_runtime_mode(Some("OFF")), RuntimeMode::NoProviders);
-        assert_eq!(resolve_runtime_mode(Some("No")), RuntimeMode::NoProviders);
+        assert_eq!(resolve_runtime_mode(Some("2")), RuntimeMode::Winget);
+
+        assert_eq!(resolve_runtime_mode(Some("1")), RuntimeMode::Fake);
+        assert_eq!(resolve_runtime_mode(Some(" 1 ")), RuntimeMode::Fake);
+        assert_eq!(resolve_runtime_mode(Some("true")), RuntimeMode::Fake);
+        assert_eq!(resolve_runtime_mode(Some("TRUE")), RuntimeMode::Fake);
+        assert_eq!(resolve_runtime_mode(Some("On")), RuntimeMode::Fake);
+        assert_eq!(resolve_runtime_mode(Some("yes")), RuntimeMode::Fake);
+        assert_eq!(resolve_runtime_mode(Some(" Yes ")), RuntimeMode::Fake);
+
+        assert_eq!(RuntimeMode::Winget.as_str(), "winget");
         assert_eq!(RuntimeMode::Fake.as_str(), "fake");
         assert_eq!(RuntimeMode::NoProviders.as_str(), "no-providers");
     }
@@ -275,7 +297,22 @@ mod tests {
     }
 
     #[test]
-    fn create_service_fake_and_empty_modes() {
+    fn create_service_winget_fake_and_empty_modes() {
+        // Default mode: real winget provider, lazy until the background health check runs.
+        let winget_dir = wingui_testkit::tempdir();
+        let winget = create_service(winget_dir.path(), RuntimeMode::Winget).unwrap();
+        let snapshot = winget.snapshot();
+        assert_eq!(snapshot.providers.len(), 1);
+        assert_eq!(snapshot.providers[0].id.as_str(), "winget");
+        assert_eq!(
+            snapshot.providers[0].status,
+            wingui_core::ProviderStatus::Checking
+        );
+        assert!(snapshot.providers[0].capabilities.install);
+        assert!(snapshot.providers[0].capabilities.uninstall);
+        assert!(snapshot.providers[0].capabilities.upgrade);
+        assert_eq!(winget.config().data_dir, winget_dir.path());
+
         let dir = wingui_testkit::tempdir();
         let svc = create_service(dir.path(), RuntimeMode::Fake).unwrap();
         let snapshot = svc.snapshot();

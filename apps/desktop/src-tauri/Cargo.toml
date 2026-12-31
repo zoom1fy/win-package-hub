@@ -19,8 +19,12 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 wingui-core = { path = "../../../crates/core" }
 wingui-runtime = { path = "../../../crates/runtime" }
-# FakeProvider is wired in for the Tauri runtime until the real winget provider is
-# connected (T2.2); the dependency is expected to move behind a feature/dev-only edge then.
+# Real provider, selected by default (RuntimeMode::Winget). WingetProvider is lazy: it
+# touches COM/CLI only when the background health check runs.
+wingui-winget = { path = "../../../crates/winget" }
+# FakeProvider is compiled in for development/demo runs selected with
+# WINGUI_FAKE_PROVIDER=1 (RuntimeMode::Fake). It is tiny and has no Windows-only code; T6.1
+# may move it behind a cargo feature if the release installer should not carry it at all.
 wingui-testkit = { path = "../../../crates/testkit" }
 tauri = { version = "2", features = [] }
 tauri-specta = { version = "=2.0.0", features = ["derive", "typescript"] }

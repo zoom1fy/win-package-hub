@@ -280,34 +280,70 @@ runtime), `window_unavailable` (нет окна `main`), `window_error` (оши�
   `devCsp`**, production `csp` не трогать. Это пункт проверки T1.4.
 - `withGlobalTauri: false` — `window.__TAURI__` не инжектится, используется только импорт
   `@tauri-apps/api` из биндингов.
+- WinMD рядом с exe: COM-активация winget требует `Microsoft.Management.Deployment.winmd`
+  (Metadata-Based Marshaling) рядом с исполняемым файлом — иначе `0x80073D54` / причина
+  `winmd_missing`. `apps/desktop/src-tauri/build.rs` после `tauri_build::build()` копирует
+  `crates/winget/third_party/microsoft.windowspackagemanager.cominterop.1.29.380/Microsoft.Management.Deployment.winmd`
+  в `target/<profile>/` (рядом с `wingui.exe`, для debug и release; копия перезаписывается
+  только при изменении байтов, `cargo:rerun-if-changed` на исходник). Установщик T6.1 обязан
+  класть тот же WinMD рядом с `wingui.exe` и `wingui-helper.exe`.
 
 ## 7. Переменные окружения и режимы
 
 | Переменная | Значение | Поведение |
 |---|---|---|
-| `WINGUI_FAKE_PROVIDER` | не задана / любое, кроме `0`/`false`/`off`/`no` | **режим по умолчанию**: `FakeProvider::demo()` с задержками (см. ниже), id провайдера `fake` |
-| `WINGUI_FAKE_PROVIDER` | `0`, `false`, `off`, `no` (без учёта регистра) | сервис **без провайдеров** (`RuntimeMode::NoProviders`); реальный winget подключится в T2.2 |
+| `WINGUI_FAKE_PROVIDER` | не задана / `0` / `false` / `off` / `no` / любое другое значение | **режим по умолчанию**: реальный `WingetProvider` (id провайдера `winget`, `RuntimeMode::Winget`) |
+| `WINGUI_FAKE_PROVIDER` | `1`, `true`, `on`, `yes` (без учёта регистра, пробелы по краям игнорируются) | `FakeProvider::demo()` с задержками (см. ниже), id провайдера `fake` (`RuntimeMode::Fake`) |
 | `WINGUI_DATA_DIR` | путь | переопределяет каталог данных (иначе `%LOCALAPPDATA%\com.wingui.desktop` — `app_local_data_dir()`) |
 | `WINGUI_LOG` | строка фильтра tracing (напр. `info`, `debug`, `wingui_desktop_lib=trace`) | если не задана — `RUST_LOG`, иначе `info` |
 
 В каталоге данных runtime хранит `settings.json`, `jobs.sqlite3` (SQLite WAL) и `logs/jobs/`.
 
-Fake-режим (для разработки и T1.4): демо-каталог `Git.Git`, `Mozilla.Firefox`,
-`Microsoft.VisualStudioCode`, `7zip.7zip`, `Notepad++.Notepad++`; установлены `Git.Git 2.46.0`
-(апгрейд до `2.47.1`), `Mozilla.Firefox 133.0` (апгрейд до `134.0`),
-`Microsoft.VisualStudioCode 1.96.0` (актуальная). Тайминги Tauri-режима
-(`src/bootstrap.rs`): задержка старта мутации 250 мс, шаг прогресса 50 мс (итого ~0.7 с на
-job), коалесинг прогресса 50 мс, debounce refresh 250 мс. Юнит/интеграционные тесты используют
-собственный быстрый сервис без задержек.
+При старте в лог пишется `tracing::info!` с `runtime_mode = "winget" | "fake"` (или
+`"no-providers"` для тестового `RuntimeMode::NoProviders`) и `data_dir`.
 
-## 8. Заметки для T2.2 (переключение на реальный winget)
+### Режим реального winget (по умолчанию)
 
-- Точка подключения провайдера — `bootstrap::create_service` и `bootstrap::resolve_runtime_mode`
-  (`RuntimeMode::Fake` / `NoProviders`); после T2.2 режим по умолчанию должен регистрировать
-  `WingetProvider`, а `WINGUI_FAKE_PROVIDER=1` — включать fake (семантику env можно сохранить
-  или инвертировать; фронтенд от этого не зависит, он берёт id провайдера из
-  `app_snapshot().providers`).
-- `wingui-testkit` сейчас обычная зависимость `wingui-desktop` (нужна для `FakeProvider` в
-  runtime-режиме); после T2.2 её стоит убрать из release-сборки (feature или dev-only).
-- Команды/события/DTO уже провайдер-агностичны: `provider` передаётся строкой в запросах
-  поиска/деталей/списков/`upgrade_all`; хардкода `"winget"` в UI не требуется.
+- `bootstrap::create_service(..., RuntimeMode::Winget)` регистрирует `WingetProvider::new()`.
+  Конструктор ленивый: COM/CLI не трогаются, поэтому без установленного winget приложение
+  всё равно стартует.
+- `AppService::start()` (вызывается из `setup` после подписки на события) запускает фоновый
+  health check `ProviderRegistry::refresh_all_statuses()`. Его результат приходит событием
+  `ProviderStatusChanged` и попадает в `app_snapshot()`: `ready` с версией winget, либо
+  `degraded`/`unavailable` с причиной (`winmd_missing`, `app_installer_missing`,
+  `com_activation_failed`, `no_usable_sources`, `version_unavailable`, `sources_unavailable`,
+  `worker_unavailable`, `timeout`, ...). Фронтенд показывает `ProviderGate` с диагностикой и
+  кнопкой «Повторить проверку» (`refresh_provider_status`).
+- `WingetProvider` требует `Microsoft.Management.Deployment.winmd` рядом с `wingui.exe`
+  (см. §6); при сборке его кладёт `build.rs` (`target/debug`, `target/release`), а установщик
+  T6.1 обязан положить его рядом с `wingui.exe` и `wingui-helper.exe`.
+- `list_installed`/`list_upgrades`/`search_packages`/`get_package_details` работают через
+  реальный COM/CLI. Id установленных пакетов включают ARP/MSIX-идентификаторы
+  (`ARP\Machine\X64\App Name_is1`, `ARP\Machine\X64\{GUID}`, `MSIX\...`) и проходят
+  валидацию `PackageRef` (пробелы внутри, `\`, `{}`, не-ASCII; запрещены пустой id,
+  ведущие/завершающие пробелы, управляющие символы, длина > 256). `details` по ARP-id без
+  источника ищет пакет в удалённом каталоге и возвращает `not_found` (read-only).
+
+### Fake-режим (`WINGUI_FAKE_PROVIDER=1`)
+
+Демо-каталог `Git.Git`, `Mozilla.Firefox`, `Microsoft.VisualStudioCode`, `7zip.7zip`,
+`Notepad++.Notepad++`; установлены `Git.Git 2.46.0` (апгрейд до `2.47.1`), `Mozilla.Firefox
+133.0` (апгрейд до `134.0`), `Microsoft.VisualStudioCode 1.96.0` (актуальная). Тайминги
+Tauri-режима (`src/bootstrap.rs`): задержка старта мутации 250 мс, шаг прогресса 50 мс (итого
+~0.7 с на job), коалесинг прогресса 50 мс, debounce refresh 250 мс. Юнит/интеграционные
+тесты используют собственный быстрый сервис без задержек.
+
+## 8. Реальный провайдер в desktop backend (T2.2)
+
+- `bootstrap::RuntimeMode::{Winget, Fake, NoProviders}`; `resolve_runtime_mode`:
+  `1|true|on|yes` (case-insensitive) → `Fake`, иначе → `Winget`. `NoProviders` оставлен
+  только для тестов пути с пустым реестром провайдеров.
+- `wingui-testkit` остаётся обычной зависимостью `wingui-desktop`: `FakeProvider` нужен в
+  рантайме под `WINGUI_FAKE_PROVIDER=1` для разработки/демо; крейт маленький и не содержит
+  Windows-кода. T6.1 может вынести его за cargo-feature, если release-сборка не должна
+  содержать fake вовсе.
+- Команды/события/DTO не менялись (`apps/desktop/src/bindings.ts` перегенерирован без
+  изменений): `provider` передаётся строкой в запросах поиска/деталей/списков/`upgrade_all`,
+  хардкода `"winget"` в UI не требуется.
+- `ProviderStatusChanged` по-прежнему не несёт id провайдера (в desktop-режиме провайдер
+  один — `winget` или `fake`); фронт берёт id из `app_snapshot().providers`.

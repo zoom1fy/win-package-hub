@@ -102,10 +102,11 @@
 //! * `scope` is [`wingui_core::InstallScopeInfo::Unknown`]: the COM read DTOs do not
 //!   report it. Availability of updates is exposed through `upgrades()`.
 //! * `installed()` passes winget's installed catalog through as-is. Uncorrelated entries
-//!   have ARP-style ids (for example `ARP\Machine\X64\App_is1`) that do not satisfy
-//!   `PackageRef::validate()` (ASCII letters, digits and `. _ - +` only); they are kept
-//!   so the Installed list is complete, and core request validation rejects operations
-//!   on such ids.
+//!   have ARP-style ids (for example `ARP\Machine\X64\App_is1`, with backslashes, spaces
+//!   and braces); they are kept so the Installed list is complete. Since T2.2
+//!   `PackageRef::validate()` accepts printable ids like these (provider/source remain
+//!   strict), so read/remove requests for them reach the provider; `details` on an ARP id
+//!   typically returns `NotFound`.
 
 use std::fs;
 use std::future::Future;
@@ -1344,7 +1345,7 @@ mod tests {
     async fn details_rejects_invalid_and_foreign_packages_before_com() {
         let provider = WingetProvider::new();
 
-        let bad_id = PackageRef::new(self::provider(), "bad id");
+        let bad_id = PackageRef::new(self::provider(), "bad\nid");
         assert!(matches!(
             provider.details(&bad_id).await,
             Err(ProviderError::InvalidRequest(_))
@@ -1386,7 +1387,7 @@ mod tests {
     async fn mutations_validate_requests_before_com() {
         let provider = WingetProvider::new();
 
-        let bad_package = PackageRef::new(self::provider(), "bad id");
+        let bad_package = PackageRef::new(self::provider(), "bad\nid");
         let cases: Vec<(&str, ProviderError)> = vec![
             (
                 "install bad id",
@@ -1467,7 +1468,7 @@ mod tests {
             SetPinRequest::new(package(), PinPolicy::Unpinning).with_version(Version::new("1.0")),
             SetPinRequest::new(foreign_package(), PinPolicy::Pinning),
             SetPinRequest::new(
-                PackageRef::new(self::provider(), "bad id"),
+                PackageRef::new(self::provider(), "bad\nid"),
                 PinPolicy::Pinning,
             ),
         ];

@@ -26,7 +26,7 @@ impl ProviderId {
     /// Validates and wraps a provider identifier.
     pub fn new(id: impl Into<String>) -> Result<Self, ProviderError> {
         let id = id.into();
-        validate::validate_id("provider id", &id)?;
+        validate::validate_provider_id("provider id", &id)?;
         Ok(Self(id))
     }
 
@@ -80,11 +80,20 @@ impl AsRef<str> for ProviderId {
 
 /// Reference to a package within a provider.
 ///
-/// `id` is the provider-specific package identifier (winget: `Publisher.Package`; ASCII
-/// letters, digits and `. _ - +`, at most 256 characters). `source` optionally pins a
-/// source identifier (winget: `winget`, `msstore`, or a custom source; ASCII letters,
-/// digits and `. _ -`). Both rules are checked by [`PackageRef::validate`] and on
-/// deserialization, so an invalid `PackageRef` cannot enter the runtime from JSON.
+/// `id` is the provider-specific package identifier. Catalog ids look like
+/// `Publisher.Package`, but winget's installed catalog also reports ARP/MSIX ids for
+/// packages that are not correlated with a remote source (`ARP\Machine\X64\App Name_is1`,
+/// `ARP\Machine\X64\{GUID}`, `MSIX\...`). Therefore `id` accepts any printable Unicode
+/// scalar value, including inner spaces, `\`, braces and non-ASCII letters; it must be
+/// non-empty, at most 256 characters, have no leading/trailing whitespace and contain no
+/// control characters. Ids are opaque values passed verbatim to provider APIs (COM calls
+/// or CLI argument vectors, never a shell or a file path), so no narrower charset is needed.
+///
+/// `provider` is a strict ASCII provider identifier (ASCII letters, digits and `. _ - +`),
+/// and `source` optionally pins a source identifier (winget: `winget`, `msstore`, or a
+/// custom source; ASCII letters, digits and `. _ -`). All rules are checked by
+/// [`PackageRef::validate`] and on deserialization, so an invalid `PackageRef` cannot enter
+/// the runtime from JSON.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "PackageRefDef")]
 pub struct PackageRef {
@@ -138,7 +147,7 @@ impl PackageRef {
 
     /// Checks the package id and (if present) the source identifier.
     pub fn validate(&self) -> Result<(), ProviderError> {
-        validate::validate_id("package id", &self.id)?;
+        validate::validate_package_id("package id", &self.id)?;
         if let Some(source) = &self.source {
             validate::validate_source("package source", source)?;
         }
@@ -368,7 +377,42 @@ mod tests {
             .validate()
             .is_ok());
 
-        let bad_ids = ["", "bad id", "slash/id", "id@source", "идентификатор"];
+        // ARP/MSIX-style ids reported by winget's installed catalog (spaces, backslashes,
+        // braces, inner punctuation, non-ASCII letters) are valid package ids.
+        let arp_ids = [
+            r"ARP\Machine\X64\FabFilter Micro_is1",
+            r"ARP\Machine\X64\{0761FE6F-51D5-4FD8-8962-0B6FBAE5E5F8}",
+            r"ARP\Machine\X64\{22221111-1111-1111-1111-111111111111}.sdb",
+            r"ARP\Machine\X64\Программа «Ёлка» 2_is1",
+            r#"ARP\Machine\X64\App "Quoted" (x64) & Co_is1"#,
+            r"MSIX\Microsoft.WinAppRuntime.DDLM.7000.785.2325.0-x6_7000.785.2325.0_x64__8wekyb3d8bbwe",
+            "bad id",
+            "📦 package",
+        ];
+        for id in arp_ids {
+            let package = PackageRef::new(provider(), id);
+            assert!(package.validate().is_ok(), "{id:?}");
+            assert_eq!(package.id, id, "id must be stored verbatim");
+        }
+        // Exactly at the limit is allowed.
+        let max = PackageRef::new(provider(), "я".repeat(validate::MAX_ID_LEN));
+        assert!(max.validate().is_ok());
+
+        let bad_ids = [
+            "",
+            " ",
+            "   ",
+            " leading",
+            "trailing ",
+            " leading and trailing ",
+            "bad\nid",
+            "bad\rid",
+            "bad\tid",
+            "bad\0id",
+            "bad\u{1f}id",
+            "bad\u{7f}id",
+            "bad\u{85}id",
+        ];
         for id in bad_ids {
             let package = PackageRef::new(provider(), id);
             let err = package.validate().unwrap_err();
@@ -376,10 +420,30 @@ mod tests {
         }
         let too_long = PackageRef::new(provider(), "a".repeat(validate::MAX_ID_LEN + 1));
         assert!(too_long.validate().is_err());
+        let too_long_unicode = PackageRef::new(provider(), "я".repeat(validate::MAX_ID_LEN + 1));
+        assert!(too_long_unicode.validate().is_err());
 
-        let bad_sources = ["", "bad source", "src+plus", "src/slash"];
+        // The provider is strict ASCII; a valid ARP id does not relax it.
+        assert!(ProviderId::new("bad provider").is_err());
+        assert!(ProviderId::new(r"ARP\Machine").is_err());
+
+        // Source identifiers keep the strict ASCII rule even for ARP-style package ids.
+        let bad_sources = [
+            "",
+            " ",
+            "bad source",
+            " leading",
+            "trailing ",
+            "src+plus",
+            "src/slash",
+            r"src\backslash",
+            "src{brace}",
+            "источник",
+            "src\nid",
+        ];
         for source in bad_sources {
-            let package = PackageRef::new(provider(), "Git.Git").with_source(source);
+            let package =
+                PackageRef::new(provider(), r"ARP\Machine\X64\App Name_is1").with_source(source);
             let err = package.validate().unwrap_err();
             assert!(
                 matches!(err, ProviderError::InvalidRequest(_)),
@@ -411,12 +475,45 @@ mod tests {
         let back: PackageRef = serde_json::from_value(json).unwrap();
         assert_eq!(back, without_source);
 
+        // ARP-style ids with spaces, backslashes, braces and Cyrillic survive serde.
+        let arp = PackageRef::new(provider(), r"ARP\Machine\X64\Приложение 2_is1");
+        let json = serde_json::to_value(&arp).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "provider": "winget",
+                "id": r"ARP\Machine\X64\Приложение 2_is1",
+                "source": null
+            })
+        );
+        let back: PackageRef = serde_json::from_value(json).unwrap();
+        assert_eq!(back, arp);
+        let guid_arp = PackageRef::new(
+            provider(),
+            r"ARP\Machine\X64\{0761FE6F-51D5-4FD8-8962-0B6FBAE5E5F8}",
+        );
+        let back: PackageRef =
+            serde_json::from_value(serde_json::to_value(&guid_arp).unwrap()).unwrap();
+        assert_eq!(back, guid_arp);
+
         // Invalid ids/sources are rejected at deserialization time.
-        let invalid = serde_json::json!({"provider": "winget", "id": "bad id", "source": null});
+        let invalid = serde_json::json!({"provider": "winget", "id": "bad\nid", "source": null});
         assert!(serde_json::from_value::<PackageRef>(invalid).is_err());
+        let invalid_leading =
+            serde_json::json!({"provider": "winget", "id": " leading", "source": null});
+        assert!(serde_json::from_value::<PackageRef>(invalid_leading).is_err());
+        let invalid_control =
+            serde_json::json!({"provider": "winget", "id": "bad\u{0}id", "source": null});
+        assert!(serde_json::from_value::<PackageRef>(invalid_control).is_err());
         let invalid_source =
             serde_json::json!({"provider": "winget", "id": "Git.Git", "source": "bad source"});
         assert!(serde_json::from_value::<PackageRef>(invalid_source).is_err());
+        let invalid_arp_source = serde_json::json!({
+            "provider": "winget",
+            "id": r"ARP\Machine\X64\App Name_is1",
+            "source": "bad source"
+        });
+        assert!(serde_json::from_value::<PackageRef>(invalid_arp_source).is_err());
     }
 
     #[test]
