@@ -37,6 +37,13 @@ export function isTerminalBatchState(state: BatchStateDto): boolean {
   return state === "completed" || state === "completed_with_errors" || state === "cancelled";
 }
 
+/** `true` when the job was interrupted because the elevated helper connection was lost. */
+export function isHelperLostJob(job: Pick<JobSnapshotDto, "state" | "error">): boolean {
+  const stateLost =
+    typeof job.state !== "string" && job.state.interrupted.reason === "helper_lost";
+  return stateLost || job.error?.code === "interrupted.helper_lost";
+}
+
 /** Result of feeding one envelope into the jobs store. */
 export interface EnvelopeResult {
   /** `false` when `seq <= lastSeq` (duplicate or out-of-order event). */

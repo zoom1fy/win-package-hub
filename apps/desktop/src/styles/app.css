@@ -283,6 +283,70 @@ a {
   color: var(--text-muted);
 }
 
+/* Elevated helper indicator in the sidebar footer (hidden while inactive). */
+.helper-indicator {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  text-decoration: none;
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.helper-indicator:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+}
+
+.helper-indicator__icon,
+.helper-indicator__spinner {
+  flex-shrink: 0;
+}
+
+.helper-indicator--active .helper-indicator__icon {
+  color: var(--success);
+}
+
+.helper-indicator--unavailable .helper-indicator__icon {
+  color: var(--warning);
+}
+
+.helper-indicator--starting .helper-indicator__spinner {
+  margin: 1px;
+  border-top-color: var(--info);
+}
+
+.helper-indicator__text {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.helper-indicator__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.helper-indicator__meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .main-column {
   display: flex;
   flex-direction: column;
@@ -310,6 +374,50 @@ a {
   background: var(--info-bg);
   border-bottom: 1px solid var(--info-border);
   flex-shrink: 0;
+}
+
+/* Warning banner shown above the content after an `interrupted.helper_lost` job. */
+.helper-lost-banner {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  flex-shrink: 0;
+  padding: 10px 28px;
+  border-bottom: 1px solid var(--warning-border);
+  background: var(--warning-bg);
+}
+
+.helper-lost-banner__icon {
+  margin-top: 1px;
+  color: var(--warning);
+  flex-shrink: 0;
+}
+
+.helper-lost-banner__body {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.helper-lost-banner__title {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.helper-lost-banner__text {
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.helper-lost-banner__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
 }
 
 .page {
@@ -1432,6 +1540,16 @@ a {
   color: var(--text-muted);
 }
 
+.job-dock__status {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--warning);
+}
+
 .job-dock__title {
   color: var(--text-secondary);
   overflow: hidden;
@@ -2390,6 +2508,31 @@ a {
   color: var(--text-secondary);
 }
 
+.job-error__note {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+/* UAC hint shown on cards of jobs in `waiting_for_elevation`. */
+.job-uac-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--warning-border);
+  background: var(--warning-bg);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.job-uac-note .spinner {
+  margin-top: 2px;
+}
+
 .job-error__diagnostic {
   font-family: var(--font-mono);
   font-size: 11.5px;
@@ -2989,6 +3132,19 @@ a {
   gap: 8px;
 }
 
+.helper-card__text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.helper-card__status-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .provider-status-box {
   display: flex;
   flex-direction: column;
@@ -3330,6 +3486,10 @@ a {
 
   .resync-bar {
     padding: 6px 20px;
+  }
+
+  .helper-lost-banner {
+    padding: 10px 20px;
   }
 
   .pkg-list__head,

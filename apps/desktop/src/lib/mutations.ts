@@ -4,11 +4,12 @@
 // revision / seq).
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { SettingsDto, SubmitRequestDto } from "../bindings";
+import type { HelperStateDto, JobSnapshotDto, SettingsDto, SubmitRequestDto } from "../bindings";
 import { useJobsStore } from "../stores/jobs";
 import { useSessionStore } from "../stores/session";
-import { api } from "./ipc";
+import { IpcError, api } from "./ipc";
 import { queryKeys } from "./queryClient";
+import { buildElevatedRetryRequest } from "./requests";
 import { applyTheme } from "./theme";
 import { setLocale } from "./i18n";
 
@@ -98,6 +99,78 @@ export function useForceRefreshUpgrades() {
     mutationFn: (provider: string | null) => api.listUpgrades({ provider, force: true }),
     onSuccess: (data, provider) => {
       queryClient.setQueryData(queryKeys.upgrades(provider), data);
+    },
+  });
+}
+
+/**
+ * Re-submits a failed job as a NEW machine-scope job handled by the elevated helper
+ * (`buildElevatedRetryRequest` rebuilds the request from job action/target + current
+ * install defaults). Never calls `retry_job` (the original failure is not retryable).
+ */
+export function useElevatedRetry() {
+  const settings = useSessionStore((state) => state.settings);
+  return useMutation({
+    mutationFn: async (job: JobSnapshotDto) => {
+      const request = buildElevatedRetryRequest(job, settings);
+      if (!request) {
+        throw new IpcError({
+          code: "invalid_request",
+          message: "Elevated retry is not applicable to this job",
+          retryable: false,
+          details: null,
+        });
+      }
+      return api.submitJob(request);
+    },
+    onSuccess: (result) => {
+      const jobs = useJobsStore.getState();
+      jobs.upsertJob(result.job);
+      if (result.batch) jobs.upsertBatch(result.batch);
+    },
+  });
+}
+
+function applyHelperState(state: HelperStateDto): void {
+  useSessionStore.getState().setHelperState(state);
+}
+
+/** Stops the elevated helper (no-op when it is inactive; `conflict` while a job runs). */
+export function useHelperStopMutation() {
+  return useMutation({
+    mutationFn: () => api.helperStop(),
+    onSuccess: applyHelperState,
+  });
+}
+
+/** Stops the elevated helper; the next machine job launches it again (new UAC prompt). */
+export function useHelperRestartMutation() {
+  return useMutation({
+    mutationFn: () => api.helperRestart(),
+    onSuccess: applyHelperState,
+  });
+}
+
+/**
+ * Re-reads installed packages and upgrades bypassing the backend cache (used after
+ * `helper_lost`, when the interrupted install might have partially completed) and
+ * invalidates both query families.
+ */
+export function useRefreshCatalogLists() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (provider: string | null) => {
+      const [installed, upgrades] = await Promise.all([
+        api.listInstalled({ provider, force: true }),
+        api.listUpgrades({ provider, force: true }),
+      ]);
+      return { installed, upgrades };
+    },
+    onSuccess: ({ installed, upgrades }, provider) => {
+      queryClient.setQueryData(queryKeys.installed(provider), installed);
+      queryClient.setQueryData(queryKeys.upgrades(provider), upgrades);
+      void queryClient.invalidateQueries({ queryKey: ["installed"] });
+      void queryClient.invalidateQueries({ queryKey: ["upgrades"] });
     },
   });
 }

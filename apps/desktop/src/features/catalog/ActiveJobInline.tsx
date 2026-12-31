@@ -29,7 +29,13 @@ export function ActiveJobInline({ job, compact = false }: ActiveJobInlineProps) 
       : job.progress.bytes != null
         ? formatBytes(job.progress.bytes)
         : null;
-  const subParts = [phase, job.progress.message ?? null, bytes].filter(Boolean);
+  const waiting = job.state === "waiting_for_elevation";
+  const subParts = [
+    waiting ? t("activity.job.waitingForElevationShort") : null,
+    phase,
+    job.progress.message ?? null,
+    bytes,
+  ].filter(Boolean);
   const active = !isTerminalJobState(job.state);
 
   return (
@@ -41,7 +47,7 @@ export function ActiveJobInline({ job, compact = false }: ActiveJobInlineProps) 
       </div>
       <ProgressBar
         value={fraction}
-        tone={job.state === "cancelling" ? "warning" : "accent"}
+        tone={job.state === "cancelling" || waiting ? "warning" : "accent"}
         label={job.title}
       />
       {subParts.length > 0 ? <div className="active-job__sub">{subParts.join(" · ")}</div> : null}

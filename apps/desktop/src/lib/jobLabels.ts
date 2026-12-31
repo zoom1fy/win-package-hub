@@ -27,6 +27,17 @@ export function jobStateLabel(t: Translator, state: JobStateDto): string {
   return t(JOB_STATE_KEYS[jobStateKind(state)]);
 }
 
+/** Tooltip explaining a state in more detail (`undefined` when the label is enough). */
+export function jobStateTitle(t: Translator, state: JobStateDto): string | undefined {
+  if (typeof state !== "string") {
+    return state.interrupted.reason === "helper_lost"
+      ? t("job.state.interrupted.helper_lost")
+      : undefined;
+  }
+  if (state === "waiting_for_elevation") return t("job.state.waiting_for_elevation.hint");
+  return undefined;
+}
+
 export function jobStateTone(state: JobStateDto): UiTone {
   switch (jobStateKind(state)) {
     case "queued":

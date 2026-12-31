@@ -5,6 +5,7 @@ import { Button } from "../../components/Button";
 import { Icon } from "../../components/Icon";
 import { JobStateBadge } from "../../components/JobStateBadge";
 import { ProgressBar } from "../../components/ProgressBar";
+import { Spinner } from "../../components/Spinner";
 import { cx } from "../../lib/cx";
 import { formatBytes, formatPercent, formatShortDateTime } from "../../lib/format";
 import { useT } from "../../lib/i18n";
@@ -14,9 +15,10 @@ import {
   jobActionLabel,
   jobPhaseLabel,
 } from "../../lib/jobLabels";
-import { isTerminalJobState, jobStateKind } from "../../stores/jobs";
+import { canElevatedRetry } from "../../lib/requests";
+import { isHelperLostJob, isTerminalJobState, jobStateKind } from "../../stores/jobs";
 import { useUiStore } from "../../stores/ui";
-import { CancelJobButton, RetryJobButton } from "./JobActions";
+import { CancelJobButton, ElevatedRetryButton, RefreshListsButton, RetryJobButton } from "./JobActions";
 import { JobDetails } from "./JobDetails";
 import { JobErrorBlock, JobOutcome } from "./JobOutcome";
 import { LogPanel } from "./LogPanel";
@@ -38,6 +40,7 @@ export function JobCard({ job, nested = false, showDetails = false }: JobCardPro
 
   const active = !isTerminalJobState(job.state);
   const kind = jobStateKind(job.state);
+  const waitingForElevation = kind === "waiting_for_elevation";
   const fraction = job.progress.fraction ?? null;
   const phaseLabel = jobPhaseLabel(t, job.progress.phase);
   const progressText = job.progress.message ?? phaseLabel ?? null;
@@ -48,10 +51,23 @@ export function JobCard({ job, nested = false, showDetails = false }: JobCardPro
         ? formatBytes(job.progress.bytes)
         : null;
   const showProgress =
-    fraction != null || job.progress.bytes != null || kind === "running" || kind === "cancelling";
+    fraction != null ||
+    job.progress.bytes != null ||
+    kind === "running" ||
+    kind === "cancelling" ||
+    waitingForElevation;
   const error = job.error ?? null;
   const retryable = job.state === "failed" && error?.retryable === true;
   const canCancel = active && canCancelJob(job.state);
+  const helperLost = isHelperLostJob(job);
+  const elevatedRetry = job.state === "failed" && canElevatedRetry(job);
+  const requiresElevationElevated =
+    job.state === "failed" && job.execution === "elevated" && error?.code === "requires_elevation";
+  const errorNote = requiresElevationElevated
+    ? t("activity.job.requiresElevationElevatedHint")
+    : helperLost
+      ? t("activity.job.helperLostNote")
+      : null;
 
   // Bring the card into view when its log was just opened (e.g. "Открыть в «Активности»").
   useEffect(() => {
@@ -63,7 +79,7 @@ export function JobCard({ job, nested = false, showDetails = false }: JobCardPro
   const progressTone =
     kind === "failed" || kind === "interrupted"
       ? "danger"
-      : kind === "cancelling"
+      : kind === "cancelling" || waitingForElevation
         ? "warning"
         : kind === "succeeded"
           ? "success"
@@ -72,7 +88,12 @@ export function JobCard({ job, nested = false, showDetails = false }: JobCardPro
   return (
     <article
       ref={cardRef}
-      className={cx("job-card", nested && "job-card--nested", active && "job-card--active")}
+      className={cx(
+        "job-card",
+        nested && "job-card--nested",
+        active && "job-card--active",
+        waitingForElevation && "job-card--waiting-elevation",
+      )}
       aria-label={job.title}
       data-job-id={job.id}
     >
@@ -109,6 +130,8 @@ export function JobCard({ job, nested = false, showDetails = false }: JobCardPro
         <div className="job-card__actions">
           {canCancel ? <CancelJobButton job={job} /> : null}
           {retryable ? <RetryJobButton job={job} /> : null}
+          {elevatedRetry ? <ElevatedRetryButton job={job} /> : null}
+          {helperLost ? <RefreshListsButton /> : null}
           <Button
             size="sm"
             variant="ghost"
@@ -138,7 +161,14 @@ export function JobCard({ job, nested = false, showDetails = false }: JobCardPro
         </div>
       ) : null}
 
-      {error ? <JobErrorBlock error={error} /> : null}
+      {waitingForElevation ? (
+        <div className="job-uac-note" role="status">
+          <Spinner size={14} label={null} />
+          <span>{t("activity.job.waitingForElevationHint")}</span>
+        </div>
+      ) : null}
+
+      {error ? <JobErrorBlock error={error} note={errorNote} /> : null}
       <JobOutcome job={job} />
       {showDetails ? <JobDetails job={job} /> : null}
       {logOpen ? <LogPanel jobId={job.id} active={active} /> : null}

@@ -75,6 +75,101 @@ describe("AppLayout sidebar", () => {
     expect(screen.getByRole("button", { name: "Открыть" })).toBeInTheDocument();
   });
 
+  it("hides the helper indicator while the helper is inactive", () => {
+    useSessionStore.getState().hydrateFromSnapshot(makeSnapshot({ seq: 1 }));
+    vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+    vi.spyOn(api, "listInstalled").mockResolvedValue([]);
+    const { container } = renderLayout();
+
+    expect(container.querySelector(".helper-indicator")).toBeNull();
+  });
+
+  it("shows the active helper indicator with version, winget and pid in the tooltip", () => {
+    useSessionStore.getState().hydrateFromSnapshot(
+      makeSnapshot({
+        seq: 1,
+        helper_state: {
+          state: "active",
+          version: "0.1.0",
+          winget_version: "1.30.320",
+          pid: 4242,
+        },
+      }),
+    );
+    vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+    vi.spyOn(api, "listInstalled").mockResolvedValue([]);
+    renderLayout();
+
+    const link = screen.getByRole("link", { name: /Помощник активен/ });
+    expect(link).toHaveAttribute("href", "/sources");
+    expect(link).toHaveAttribute(
+      "title",
+      "Версия помощника: 0.1.0 · Версия winget: 1.30.320 · PID: 4242",
+    );
+    expect(within(link).getByText("0.1.0")).toBeInTheDocument();
+    // The provider card is still rendered alongside the helper row.
+    expect(screen.getByRole("link", { name: "Провайдер: Fake Provider — Готов" })).toBeInTheDocument();
+  });
+
+  it("shows a spinner for starting and a warning with the message for unavailable helper", () => {
+    useSessionStore.getState().hydrateFromSnapshot(
+      makeSnapshot({ seq: 1, helper_state: { state: "starting" } }),
+    );
+    vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+    vi.spyOn(api, "listInstalled").mockResolvedValue([]);
+    const first = renderLayout();
+    const starting = screen.getByRole("link", { name: /Запуск помощника \(UAC\)/ });
+    expect(starting).toHaveAttribute("href", "/sources");
+    expect(starting.querySelector(".spinner")).not.toBeNull();
+    first.unmount();
+
+    useSessionStore.getState().hydrateFromSnapshot(
+      makeSnapshot({
+        seq: 1,
+        helper_state: {
+          state: "unavailable",
+          code: "helper_not_found",
+          message: "wingui-helper.exe not found",
+        },
+      }),
+    );
+    renderLayout();
+    const unavailable = screen.getByRole("link", { name: /Помощник недоступен/ });
+    expect(unavailable).toHaveAttribute("href", "/sources");
+    expect(unavailable).toHaveAttribute("title", "wingui-helper.exe not found");
+    expect(within(unavailable).getByText("helper_not_found")).toBeInTheDocument();
+    expect(unavailable.querySelector(".helper-indicator__icon")).not.toBeNull();
+  });
+
+  it("shows waiting_for_elevation in the job dock with status, spinner and warning progress", () => {
+    useSessionStore.getState().hydrateFromSnapshot(makeSnapshot({ seq: 1 }));
+    useJobsStore.getState().hydrate(
+      makeSnapshot({
+        seq: 1,
+        active_jobs: [
+          makeJob({
+            id: "job-wait",
+            state: "waiting_for_elevation",
+            execution: "elevated",
+            revision: 2,
+            title: "Install Git.Git",
+          }),
+        ],
+      }),
+    );
+    vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+    vi.spyOn(api, "listInstalled").mockResolvedValue([]);
+    renderLayout();
+
+    const dock = screen.getByRole("region", { name: "Активность" });
+    expect(within(dock).getByText("Ожидание подтверждения UAC…")).toBeInTheDocument();
+    expect(within(dock).getByText("Install Git.Git")).toBeInTheDocument();
+    expect(dock.querySelector(".spinner")).not.toBeNull();
+    const progress = within(dock).getByRole("progressbar");
+    expect(progress.className).toContain("progress--indeterminate");
+    expect(progress.className).toContain("progress--warning");
+  });
+
   it("shows a red provider indicator with a reason tooltip when the provider is unavailable", () => {
     useSessionStore.getState().hydrateFromSnapshot(
       makeSnapshot({

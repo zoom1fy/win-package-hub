@@ -21,9 +21,11 @@ import { useT, type Translator } from "../../lib/i18n";
 import { api } from "../../lib/ipc";
 import { jobActionIcon, jobActionLabel, jobStateLabel } from "../../lib/jobLabels";
 import { queryKeys } from "../../lib/queryClient";
+import { canElevatedRetry } from "../../lib/requests";
+import { isHelperLostJob } from "../../stores/jobs";
 import { useUiStore } from "../../stores/ui";
 import { LogPanel } from "./LogPanel";
-import { RetryJobButton } from "./JobActions";
+import { ElevatedRetryButton, RefreshListsButton, RetryJobButton } from "./JobActions";
 import { JobDetails } from "./JobDetails";
 import { JobErrorBlock, JobOutcome } from "./JobOutcome";
 
@@ -74,6 +76,15 @@ function HistoryRow({ job, expanded, logOpen, onToggle, onToggleLog }: HistoryRo
     formatShortDateTime(job.created_at),
     duration != null ? formatDurationMs(duration) : null,
   ].filter(Boolean);
+  const helperLost = isHelperLostJob(job);
+  const elevatedRetry = job.state === "failed" && canElevatedRetry(job);
+  const requiresElevationElevated =
+    job.state === "failed" && job.execution === "elevated" && job.error?.code === "requires_elevation";
+  const errorNote = requiresElevationElevated
+    ? t("activity.job.requiresElevationElevatedHint")
+    : helperLost
+      ? t("activity.job.helperLostNote")
+      : null;
 
   return (
     <li className={cx("history-row", expanded && "is-expanded")}>
@@ -105,13 +116,15 @@ function HistoryRow({ job, expanded, logOpen, onToggle, onToggleLog }: HistoryRo
       {expanded ? (
         <div className="history-row__details">
           <JobDetails job={job} />
-          {job.error ? <JobErrorBlock error={job.error} /> : null}
+          {job.error ? <JobErrorBlock error={job.error} note={errorNote} /> : null}
           <JobOutcome job={job} />
           <div className="history-row__actions">
             <Button size="sm" variant="ghost" icon="terminal" aria-expanded={logOpen} onClick={onToggleLog}>
               {logOpen ? t("activity.logHide") : t("activity.logOpen")}
             </Button>
             {job.state === "failed" && job.error?.retryable ? <RetryJobButton job={job} /> : null}
+            {elevatedRetry ? <ElevatedRetryButton job={job} /> : null}
+            {helperLost ? <RefreshListsButton /> : null}
             <span className="history-row__stamp">{formatDateTime(job.finished_at ?? job.created_at)}</span>
           </div>
           {logOpen ? <LogPanel jobId={job.id} active={false} /> : null}

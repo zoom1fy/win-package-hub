@@ -27,7 +27,59 @@ interface CodeInfo {
   hint?: string;
 }
 
+/**
+ * Elevated helper failure codes (T4.2/T4.3). Used both for job error blocks and for the
+ * helper state card on the Sources page / sidebar tooltip.
+ */
+const HELPER_CODE_MAP: Record<string, CodeInfo> = {
+  helper_uac_declined: {
+    title: "Подтверждение UAC отклонено",
+    hint: "Запрос UAC был отклонён. Следующая операция с правами администратора снова запросит подтверждение.",
+  },
+  helper_not_found: {
+    title: "Помощник повышения прав не найден",
+    hint: "wingui-helper.exe не найден рядом с приложением. Пересоберите или переустановите wingui.",
+  },
+  helper_launch_failed: {
+    title: "Не удалось запустить помощника",
+    hint: "Проверьте, что wingui-helper.exe доступен, и повторите операцию.",
+  },
+  helper_connect_timeout: {
+    title: "Помощник не ответил вовремя",
+    hint: "Подтвердите запрос UAC и повторите операцию.",
+  },
+  helper_handshake_failed: {
+    title: "Ошибка согласования с помощником",
+    hint: "Перезапустите приложение или переустановите wingui.",
+  },
+  helper_version_mismatch: {
+    title: "Версия помощника не совпадает",
+    hint: "Версия wingui-helper.exe не совпадает с приложением. Перезапустите приложение или переустановите wingui.",
+  },
+  helper_protocol_error: {
+    title: "Ошибка протокола помощника",
+    hint: "Перезапустите приложение и повторите операцию.",
+  },
+  helper_timeout: {
+    title: "Помощник не ответил вовремя",
+    hint: "Операция с правами администратора выполнялась слишком долго. Попробуйте повторить её.",
+  },
+  helper_busy: {
+    title: "Помощник занят другой операцией",
+    hint: "Дождитесь завершения текущей операции с правами администратора и повторите.",
+  },
+  helper_lost: {
+    title: "Связь с помощником потеряна",
+    hint: "Операция могла прерваться. Проверьте установленные пакеты; следующая операция с правами администратора запустит помощника заново.",
+  },
+  helper_invalid_request: {
+    title: "Некорректный запрос к помощнику",
+    hint: "Проверьте параметры операции.",
+  },
+};
+
 const CODE_MAP: Record<string, CodeInfo> = {
+  ...HELPER_CODE_MAP,
   // Provider errors
   unavailable: {
     title: "Провайдер недоступен",
@@ -48,7 +100,7 @@ const CODE_MAP: Record<string, CodeInfo> = {
   },
   requires_elevation: {
     title: "Нужны права администратора",
-    hint: "Повторите операцию с повышением прав (появится в следующих версиях).",
+    hint: "Требуются права администратора — повторите операцию с повышением прав (от имени администратора).",
   },
   blocked_by_policy: {
     title: "Операция заблокирована политикой",
@@ -119,7 +171,7 @@ const CODE_MAP: Record<string, CodeInfo> = {
 const INTERRUPT_HINTS: Record<string, string> = {
   app_restart: "Приложение было перезапущено во время выполнения задачи.",
   app_exit: "Приложение завершилось во время выполнения задачи.",
-  helper_lost: "Служба выполнения с повышенными правами была потеряна.",
+  helper_lost: "Связь с помощником выполнения с повышенными правами потеряна.",
 };
 
 function describeCode(code: string, retryable: boolean, fallbackTitle?: string): ErrorDescription {
@@ -268,6 +320,20 @@ export function describeProviderReason(reason: string): string {
 /** Actionable hint for a provider status `reason` code; `null` for unknown reasons. */
 export function describeProviderReasonHint(reason: string): string | null {
   return PROVIDER_REASONS[reason]?.hint ?? null;
+}
+
+/**
+ * Localised title/hint for an elevated-helper unavailable `code` (T4.2). Unknown codes
+ * get a generic explanation instead of the raw diagnostic.
+ */
+export function describeHelperCode(code: string | null | undefined): { title: string; hint: string } {
+  const info = code ? HELPER_CODE_MAP[code] : undefined;
+  return {
+    title: info?.title ?? "Помощник недоступен",
+    hint:
+      info?.hint ??
+      "Не удалось запустить или подключиться к помощнику. Повторите операцию с правами администратора.",
+  };
 }
 
 /** Helper for tests and call sites that only have an `ApiError`. */

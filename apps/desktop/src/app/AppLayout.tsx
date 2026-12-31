@@ -14,6 +14,8 @@ import {
   useSessionStore,
 } from "../stores/session";
 import { BrandMark } from "./BrandMark";
+import { HelperIndicator } from "./HelperIndicator";
+import { HelperLostBanner } from "./HelperLostBanner";
 import { JobDock } from "./JobDock";
 import { Toasts } from "./Toasts";
 
@@ -148,6 +150,7 @@ export function AppLayout() {
         <div className="sidebar__spacer" />
 
         <div className="sidebar__footer">
+          <HelperIndicator />
           <ProviderSummary />
           <nav className="sidebar__nav sidebar__nav--footer" aria-label={t("nav.settings")}>
             <NavItem to="/settings" icon="sliders" label={t("nav.settings")} />
@@ -162,6 +165,7 @@ export function AppLayout() {
             <span>{t("resync.banner")}</span>
           </div>
         ) : null}
+        <HelperLostBanner />
         <main className="content" id="main-content">
           <Outlet />
         </main>

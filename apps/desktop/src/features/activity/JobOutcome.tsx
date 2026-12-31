@@ -5,7 +5,7 @@ import { describeError } from "../../lib/errors";
 import { useT } from "../../lib/i18n";
 
 /** Structured error block of a failed/interrupted job (code mapped to Russian text). */
-export function JobErrorBlock({ error }: { error: JobErrorDto }) {
+export function JobErrorBlock({ error, note }: { error: JobErrorDto; note?: string | null }) {
   const t = useT();
   const info = describeError(error);
   return (
@@ -17,6 +17,7 @@ export function JobErrorBlock({ error }: { error: JobErrorDto }) {
           {info.code ? <code className="code-chip">{info.code}</code> : null}
         </div>
         {info.hint ? <div className="job-error__hint">{info.hint}</div> : null}
+        {note ? <div className="job-error__note">{note}</div> : null}
         {info.diagnostic ? (
           <div className="job-error__diagnostic" title={t("error.diagnostic")}>
             {info.diagnostic}
