@@ -752,11 +752,7 @@ async fn no_history_data_changed_for_rejected_submits_or_resync_required() {
         .await
         .unwrap_err();
     assert!(matches!(err, AppError::NoUpgrades(_)), "{err:?}");
-    let err = app
-        .service
-        .submit(install("bad id with spaces"))
-        .await
-        .unwrap_err();
+    let err = app.service.submit(install("bad\nid")).await.unwrap_err();
     assert!(matches!(err, AppError::InvalidRequest(_)), "{err:?}");
 
     // ResyncRequired is not accompanied by a history event and the runtime does not

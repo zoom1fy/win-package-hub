@@ -201,7 +201,7 @@ async fn search_and_details_are_proxied_to_the_provider() {
     );
     assert_eq!(invalid.code(), "invalid_request");
 
-    let invalid_package = PackageRef::new(fake_id(), "bad id with spaces");
+    let invalid_package = PackageRef::new(fake_id(), "bad\nid");
     let error = app.service.details(&invalid_package).await.unwrap_err();
     assert!(matches!(error, AppError::InvalidRequest(_)), "{error:?}");
 }
@@ -593,7 +593,7 @@ async fn restart_after_clean_shutdown_keeps_app_exit_rows_and_fresh_workers_work
 async fn invalid_or_unknown_provider_submissions_create_no_jobs() {
     let app = TestApp::start_demo().await;
 
-    let bad_package = PackageRef::new(fake_id(), "bad id with spaces");
+    let bad_package = PackageRef::new(fake_id(), "bad\nid");
     let error = app
         .service
         .submit(wingui_runtime::SubmitRequest::Install(
