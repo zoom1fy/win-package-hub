@@ -277,7 +277,10 @@ impl ComSession {
 
 /// Finds a package by exact id (preferring case-sensitive equality, then
 /// case-insensitive) in a single catalog.
-fn find_exact_in_catalog(
+///
+/// Shared by the read-side `details` lookup so reads and mutations resolve package ids
+/// the same way.
+pub(super) fn find_exact_in_catalog(
     catalog: &PackageCatalog,
     id: &str,
 ) -> Result<Option<CatalogPackage>, WingetError> {

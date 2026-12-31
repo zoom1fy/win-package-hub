@@ -6,7 +6,9 @@
 //! in flight on the mutation worker.
 
 use crate::com::session::ComSession;
-use crate::dto::{InstalledHit, ListResult, PackageHit, SourceInfo, UpgradeHit};
+use crate::dto::{
+    InstalledHit, ListResult, PackageDetailsHit, PackageHit, SearchOptions, SourceInfo, UpgradeHit,
+};
 use crate::error::WingetError;
 use crate::mutation::{MutationContext, MutationOptions, MutationOutcome, UninstallOptions};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
@@ -63,8 +65,44 @@ impl WingetClient {
     /// `limit == 0` requests no limit. winget has no pagination: when
     /// [`ListResult::limit_exceeded`] is `true`, narrow the query.
     pub fn search(&self, query: &str, limit: u32) -> Result<ListResult<PackageHit>, WingetError> {
+        self.search_with_options(query, limit, &SearchOptions::default())
+    }
+
+    /// Searches available packages with explicit options (exact id and/or source
+    /// restriction); see [`SearchOptions`].
+    ///
+    /// `limit == 0` requests no limit. With `options.sources = None` the behavior is
+    /// identical to [`WingetClient::search`].
+    pub fn search_with_options(
+        &self,
+        query: &str,
+        limit: u32,
+        options: &SearchOptions,
+    ) -> Result<ListResult<PackageHit>, WingetError> {
         let query = query.to_owned();
-        self.run(move |session| session.search(&query, limit))
+        let options = options.clone();
+        self.run(move |session| session.search_with_options(&query, limit, &options))
+    }
+
+    /// Returns detailed information for a package by exact id.
+    ///
+    /// `source` is an optional winget source id or display name (resolved like
+    /// `install`/`uninstall`/`upgrade`, case-insensitively); `None` searches the default
+    /// usable remote sources through the composite catalog. Returns
+    /// [`WingetError::PackageNotFound`] when the package does not exist and
+    /// [`WingetError::SourceNotFound`] when an explicit source is not configured.
+    ///
+    /// Metadata, tags, icons and installer kinds are best-effort; identifiers, name,
+    /// source and versions are always filled when the package exists. No network
+    /// requests are made by the client itself (winget's catalog cache is used).
+    pub fn details(
+        &self,
+        id: &str,
+        source: Option<&str>,
+    ) -> Result<PackageDetailsHit, WingetError> {
+        let id = id.to_owned();
+        let source = source.map(str::to_owned);
+        self.run(move |session| session.details(&id, source.as_deref()))
     }
 
     /// Lists installed packages, correlated with available remote packages when possible.
