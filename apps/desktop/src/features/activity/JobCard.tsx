@@ -15,10 +15,16 @@ import {
   jobActionLabel,
   jobPhaseLabel,
 } from "../../lib/jobLabels";
-import { canElevatedRetry } from "../../lib/requests";
+import { agreementsKind, canAgreementsRetry, canElevatedRetry } from "../../lib/requests";
 import { isHelperLostJob, isTerminalJobState, jobStateKind } from "../../stores/jobs";
 import { useUiStore } from "../../stores/ui";
-import { CancelJobButton, ElevatedRetryButton, RefreshListsButton, RetryJobButton } from "./JobActions";
+import {
+  AgreementsRetryButton,
+  CancelJobButton,
+  ElevatedRetryButton,
+  RefreshListsButton,
+  RetryJobButton,
+} from "./JobActions";
 import { JobDetails } from "./JobDetails";
 import { JobErrorBlock, JobOutcome } from "./JobOutcome";
 import { LogPanel } from "./LogPanel";
@@ -61,13 +67,17 @@ export function JobCard({ job, nested = false, showDetails = false }: JobCardPro
   const canCancel = active && canCancelJob(job.state);
   const helperLost = isHelperLostJob(job);
   const elevatedRetry = job.state === "failed" && canElevatedRetry(job);
+  const agreementKind = job.state === "failed" ? agreementsKind(job) : null;
+  const agreementsRetry = job.state === "failed" && canAgreementsRetry(job, agreementKind);
   const requiresElevationElevated =
     job.state === "failed" && job.execution === "elevated" && error?.code === "requires_elevation";
   const errorNote = requiresElevationElevated
     ? t("activity.job.requiresElevationElevatedHint")
     : helperLost
       ? t("activity.job.helperLostNote")
-      : null;
+      : agreementKind === "source"
+        ? t("activity.job.agreementsSourceNote")
+        : null;
 
   // Bring the card into view when its log was just opened (e.g. "Открыть в «Активности»").
   useEffect(() => {
@@ -131,6 +141,7 @@ export function JobCard({ job, nested = false, showDetails = false }: JobCardPro
           {canCancel ? <CancelJobButton job={job} /> : null}
           {retryable ? <RetryJobButton job={job} /> : null}
           {elevatedRetry ? <ElevatedRetryButton job={job} /> : null}
+          {agreementsRetry ? <AgreementsRetryButton job={job} /> : null}
           {helperLost ? <RefreshListsButton /> : null}
           <Button
             size="sm"

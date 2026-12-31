@@ -112,8 +112,8 @@ describe("useAppBootstrap", () => {
     // Stale seq 3 was discarded during the replay.
     expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ["installed"] });
 
-    // Terminal job transition → debounced history invalidation (DataScope::History is
-    // never emitted by the runtime, so the UI triggers it itself).
+    // Live terminal job transition → completion toast, but no manual history
+    // invalidation: the runtime emits data_changed(history) after the SQLite write.
     act(() => {
       handler!(
         makeEnvelope(7, {
@@ -129,34 +129,43 @@ describe("useAppBootstrap", () => {
         }),
       );
     });
-    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["history"] }), {
-      timeout: 2000,
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ["history"] });
+    expect(useUiStore.getState().toasts).toHaveLength(1);
+    expect(useUiStore.getState().toasts[0]).toMatchObject({
+      kind: "success",
+      title: "Установлено",
+      description: "Install 7zip.7zip",
     });
 
-    // data_changed → scope invalidation.
+    // data_changed → scope invalidation (history is refreshed by the runtime signal).
     act(() => {
-      handler!(makeEnvelope(8, { type: "data_changed", data: { scope: "installed" } }));
+      handler!(makeEnvelope(8, { type: "data_changed", data: { scope: "history" } }));
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["history"] });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ["installed"] });
+    act(() => {
+      handler!(makeEnvelope(9, { type: "data_changed", data: { scope: "installed" } }));
     });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["installed"] });
-    expect(useJobsStore.getState().lastSeq).toBe(8);
-    expect(useSessionStore.getState().lastSeq).toBe(8);
+    expect(useJobsStore.getState().lastSeq).toBe(9);
+    expect(useSessionStore.getState().lastSeq).toBe(9);
 
     // settings_changed → session store, query cache and theme are updated.
     const dark = makeSettings({
       ui: { theme: "dark", language: "ru", close_to_tray: true, notifications: true },
     });
     act(() => {
-      handler!(makeEnvelope(9, { type: "settings_changed", data: dark }));
+      handler!(makeEnvelope(10, { type: "settings_changed", data: dark }));
     });
     expect(useSessionStore.getState().settings).toEqual(dark);
     expect(queryClient.getQueryData(["settings"])).toEqual(dark);
     expect(document.documentElement.dataset.theme).toBe("dark");
-    expect(useSessionStore.getState().lastSeq).toBe(9);
+    expect(useSessionStore.getState().lastSeq).toBe(10);
 
     // provider_status_changed for a single provider without an id → applied in place.
     act(() => {
       handler!(
-        makeEnvelope(10, {
+        makeEnvelope(11, {
           type: "provider_status_changed",
           data: { state: "degraded", reason: "no_usable_sources", details: "no sources" },
         }),
@@ -167,14 +176,14 @@ describe("useAppBootstrap", () => {
       reason: "no_usable_sources",
       details: "no sources",
     });
-    expect(useSessionStore.getState().lastSeq).toBe(10);
+    expect(useSessionStore.getState().lastSeq).toBe(11);
     expect(snapshotSpy).toHaveBeenCalledTimes(1);
 
     // helper_state_changed → session store only: no query invalidation, no snapshot refresh.
     const invalidationsBefore = invalidateSpy.mock.calls.length;
     act(() => {
       handler!(
-        makeEnvelope(11, {
+        makeEnvelope(12, {
           type: "helper_state_changed",
           data: { state: "active", version: "0.1.0", winget_version: "1.9.25200", pid: 4242 },
         }),
@@ -186,14 +195,14 @@ describe("useAppBootstrap", () => {
       winget_version: "1.9.25200",
       pid: 4242,
     });
-    expect(useSessionStore.getState().lastSeq).toBe(11);
-    expect(useJobsStore.getState().lastSeq).toBe(11);
+    expect(useSessionStore.getState().lastSeq).toBe(12);
+    expect(useJobsStore.getState().lastSeq).toBe(12);
     expect(invalidateSpy.mock.calls.length).toBe(invalidationsBefore);
     expect(snapshotSpy).toHaveBeenCalledTimes(1);
 
     // Duplicate / stale seq is ignored entirely (no resync, no state change).
     act(() => {
-      handler!(makeEnvelope(10, { type: "resync_required" }));
+      handler!(makeEnvelope(11, { type: "resync_required" }));
     });
     await Promise.resolve();
     expect(snapshotSpy).toHaveBeenCalledTimes(1);
@@ -361,6 +370,445 @@ describe("useAppBootstrap", () => {
     expect(result.current.error).toBeNull();
     expect(uiReadySpy).toHaveBeenCalledTimes(1);
     expect(useUiStore.getState().toasts).toHaveLength(0);
+    unmount();
+  });
+});
+
+async function mountBootstrap(snapshot: AppSnapshotDto) {
+  let handler: Handler | null = null;
+  subscribeMock.mockImplementation(async (callback) => {
+    handler = callback;
+    return vi.fn<() => void>();
+  });
+  vi.spyOn(api, "appSnapshot").mockResolvedValue(snapshot);
+  vi.spyOn(api, "uiReady").mockResolvedValue(null);
+  const { wrapper } = makeWrapper();
+  const view = renderHook(() => useAppBootstrap(), { wrapper });
+  await waitFor(() => expect(view.result.current.phase).toBe("ready"));
+  const send = (envelope: EventEnvelopeDto) => {
+    act(() => {
+      handler!(envelope);
+    });
+  };
+  return { ...view, send };
+}
+
+describe("useAppBootstrap completion toasts", () => {
+  it("toasts live single-job transitions once and skips interrupted/helper_lost", async () => {
+    const { send, unmount } = await mountBootstrap(
+      makeSnapshot({
+        seq: 1,
+        active_jobs: [
+          makeJob({
+            id: "job-install",
+            action: "install",
+            state: "running",
+            revision: 2,
+            title: "Install Git.Git",
+          }),
+        ],
+      }),
+    );
+    // Snapshot hydration never toasts (even for jobs it carries).
+    expect(useUiStore.getState().toasts).toHaveLength(0);
+
+    send(
+      makeEnvelope(2, {
+        type: "job_updated",
+        data: makeJob({
+          id: "job-install",
+          action: "install",
+          state: "succeeded",
+          revision: 3,
+          title: "Install Git.Git",
+          outcome: {
+            installed_version: "2.47.1",
+            reboot_required: true,
+            already_satisfied: false,
+          },
+        }),
+      }),
+    );
+    expect(useUiStore.getState().toasts).toHaveLength(1);
+    expect(useUiStore.getState().toasts[0]).toMatchObject({
+      kind: "success",
+      title: "Установлено",
+      description: "Install Git.Git · Требуется перезагрузка",
+    });
+
+    // Duplicate/stale revision → no second toast.
+    send(
+      makeEnvelope(3, {
+        type: "job_updated",
+        data: makeJob({
+          id: "job-install",
+          action: "install",
+          state: "succeeded",
+          revision: 3,
+          title: "Install Git.Git",
+        }),
+      }),
+    );
+    expect(useUiStore.getState().toasts).toHaveLength(1);
+
+    // A new job that finishes immediately (absent from the store) still toasts once.
+    send(
+      makeEnvelope(4, {
+        type: "job_updated",
+        data: makeJob({
+          id: "job-fail",
+          action: "uninstall",
+          state: "failed",
+          revision: 1,
+          title: "Uninstall 7zip.7zip",
+          error: { code: "installer_failed", message: "msi failed", retryable: false },
+        }),
+      }),
+    );
+    const failedToast = useUiStore.getState().toasts.at(-1);
+    expect(failedToast).toMatchObject({
+      kind: "error",
+      title: "Не удалось выполнить: Uninstall 7zip.7zip",
+    });
+    expect(failedToast?.description).toContain("Код: installer_failed");
+
+    // running → cancelled → info toast.
+    send(
+      makeEnvelope(5, {
+        type: "job_updated",
+        data: makeJob({
+          id: "job-cancel",
+          action: "upgrade",
+          state: "running",
+          revision: 1,
+          title: "Upgrade Git.Git",
+        }),
+      }),
+    );
+    const beforeCancel = useUiStore.getState().toasts.length;
+    send(
+      makeEnvelope(6, {
+        type: "job_updated",
+        data: makeJob({
+          id: "job-cancel",
+          action: "upgrade",
+          state: "cancelled",
+          revision: 2,
+          title: "Upgrade Git.Git",
+        }),
+      }),
+    );
+    expect(useUiStore.getState().toasts).toHaveLength(beforeCancel + 1);
+    expect(useUiStore.getState().toasts.at(-1)).toMatchObject({
+      kind: "info",
+      title: "Операция отменена: Upgrade Git.Git",
+    });
+
+    // running → interrupted (app_restart) → no toast.
+    send(
+      makeEnvelope(7, {
+        type: "job_updated",
+        data: makeJob({
+          id: "job-restart",
+          state: "running",
+          revision: 1,
+          title: "Install X",
+        }),
+      }),
+    );
+    const beforeInterrupted = useUiStore.getState().toasts.length;
+    send(
+      makeEnvelope(8, {
+        type: "job_updated",
+        data: makeJob({
+          id: "job-restart",
+          state: { interrupted: { reason: "app_restart" } },
+          revision: 2,
+          title: "Install X",
+          error: {
+            code: "interrupted.app_restart",
+            message: "restarted",
+            retryable: false,
+          },
+        }),
+      }),
+    );
+    expect(useUiStore.getState().toasts).toHaveLength(beforeInterrupted);
+
+    // running → interrupted.helper_lost → no duplicate error toast (global banner covers it).
+    send(
+      makeEnvelope(9, {
+        type: "job_updated",
+        data: makeJob({
+          id: "job-lost",
+          execution: "elevated",
+          state: "running",
+          revision: 1,
+          title: "Install Y",
+        }),
+      }),
+    );
+    send(
+      makeEnvelope(10, {
+        type: "job_updated",
+        data: makeJob({
+          id: "job-lost",
+          execution: "elevated",
+          state: { interrupted: { reason: "helper_lost" } },
+          revision: 2,
+          title: "Install Y",
+          error: {
+            code: "interrupted.helper_lost",
+            message: "pipe closed",
+            retryable: false,
+          },
+        }),
+      }),
+    );
+    expect(useUiStore.getState().toasts).toHaveLength(beforeInterrupted);
+    unmount();
+  });
+
+  it("aggregates batch completion into one toast and suppresses per-job and duplicate toasts", async () => {
+    const { send, unmount } = await mountBootstrap(makeSnapshot({ seq: 1 }));
+
+    send(
+      makeEnvelope(2, {
+        type: "batch_updated",
+        data: makeBatch({
+          id: "batch-1",
+          state: "running",
+          revision: 1,
+          total: 2,
+          done: 0,
+          job_ids: ["bj-1", "bj-2"],
+        }),
+      }),
+    );
+    send(
+      makeEnvelope(3, {
+        type: "job_updated",
+        data: makeJob({
+          id: "bj-1",
+          batch_id: "batch-1",
+          action: "upgrade",
+          state: "running",
+          revision: 1,
+          title: "Upgrade A",
+        }),
+      }),
+    );
+    send(
+      makeEnvelope(4, {
+        type: "job_updated",
+        data: makeJob({
+          id: "bj-2",
+          batch_id: "batch-1",
+          action: "upgrade",
+          state: "running",
+          revision: 1,
+          title: "Upgrade B",
+        }),
+      }),
+    );
+    // Batch member jobs finish (one succeeds, one fails) → no per-job toasts.
+    send(
+      makeEnvelope(5, {
+        type: "job_updated",
+        data: makeJob({
+          id: "bj-1",
+          batch_id: "batch-1",
+          action: "upgrade",
+          state: "succeeded",
+          revision: 2,
+          title: "Upgrade A",
+        }),
+      }),
+    );
+    send(
+      makeEnvelope(6, {
+        type: "job_updated",
+        data: makeJob({
+          id: "bj-2",
+          batch_id: "batch-1",
+          action: "upgrade",
+          state: "failed",
+          revision: 2,
+          title: "Upgrade B",
+          error: { code: "installer_failed", message: "failed", retryable: false },
+        }),
+      }),
+    );
+    expect(useUiStore.getState().toasts).toHaveLength(0);
+
+    // Batch finishes with errors → one aggregated error toast.
+    const withErrors = makeBatch({
+      id: "batch-1",
+      state: "completed_with_errors",
+      revision: 2,
+      total: 2,
+      done: 2,
+      succeeded: 1,
+      failed: 1,
+      job_ids: ["bj-1", "bj-2"],
+    });
+    send(makeEnvelope(7, { type: "batch_updated", data: withErrors }));
+    expect(useUiStore.getState().toasts).toHaveLength(1);
+    expect(useUiStore.getState().toasts[0]).toMatchObject({
+      kind: "error",
+      title: "Обновление завершено с ошибками",
+      description: "Успешно: 1 · Ошибок: 1",
+    });
+
+    // Duplicate revision (stale) and terminal→terminal with a newer revision → no extra toast.
+    send(makeEnvelope(8, { type: "batch_updated", data: withErrors }));
+    send(makeEnvelope(9, { type: "batch_updated", data: { ...withErrors, revision: 3 } }));
+    expect(useUiStore.getState().toasts).toHaveLength(1);
+
+    // Second batch completed → success toast with succeeded/total.
+    send(
+      makeEnvelope(10, {
+        type: "batch_updated",
+        data: makeBatch({
+          id: "batch-2",
+          state: "running",
+          revision: 1,
+          total: 3,
+          done: 2,
+          succeeded: 2,
+          job_ids: ["x"],
+        }),
+      }),
+    );
+    send(
+      makeEnvelope(11, {
+        type: "batch_updated",
+        data: makeBatch({
+          id: "batch-2",
+          state: "completed",
+          revision: 2,
+          total: 3,
+          done: 3,
+          succeeded: 3,
+          job_ids: ["x"],
+        }),
+      }),
+    );
+    expect(useUiStore.getState().toasts).toHaveLength(2);
+    expect(useUiStore.getState().toasts[1]).toMatchObject({
+      kind: "success",
+      title: "Обновление завершено",
+      description: "Обновлено 3 из 3",
+    });
+
+    // Third batch cancelled → info toast with done/total.
+    send(
+      makeEnvelope(12, {
+        type: "batch_updated",
+        data: makeBatch({
+          id: "batch-3",
+          state: "running",
+          revision: 1,
+          total: 4,
+          done: 1,
+          succeeded: 1,
+          job_ids: ["y"],
+        }),
+      }),
+    );
+    send(
+      makeEnvelope(13, {
+        type: "batch_updated",
+        data: makeBatch({
+          id: "batch-3",
+          state: "cancelled",
+          revision: 2,
+          total: 4,
+          done: 2,
+          succeeded: 1,
+          cancelled: 1,
+          job_ids: ["y"],
+        }),
+      }),
+    );
+    expect(useUiStore.getState().toasts).toHaveLength(3);
+    expect(useUiStore.getState().toasts[2]).toMatchObject({
+      kind: "info",
+      title: "Обновление отменено",
+      description: "Выполнено 2 из 4",
+    });
+    unmount();
+  });
+
+  it("does not toast on the initial snapshot, resync snapshot or stale events", async () => {
+    let handler: Handler | null = null;
+    subscribeMock.mockImplementation(async (callback) => {
+      handler = callback;
+      return vi.fn<() => void>();
+    });
+    const snapshot1 = makeSnapshot({
+      seq: 4,
+      active_jobs: [makeJob({ id: "job-a", state: "running", revision: 1 })],
+    });
+    const snapshot2 = makeSnapshot({
+      seq: 9,
+      active_jobs: [
+        makeJob({ id: "job-a", state: "succeeded", revision: 3, finished_at: "2026-12-31T10:00:05Z" }),
+        makeJob({ id: "job-b", state: "running", revision: 1, title: "Install B" }),
+      ],
+    });
+    vi.spyOn(api, "appSnapshot")
+      .mockResolvedValueOnce(snapshot1)
+      .mockResolvedValueOnce(snapshot2);
+    vi.spyOn(api, "uiReady").mockResolvedValue(null);
+    const { wrapper } = makeWrapper();
+    const { result, unmount } = renderHook(() => useAppBootstrap(), { wrapper });
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    expect(useUiStore.getState().toasts).toHaveLength(0);
+
+    act(() => {
+      handler!(makeEnvelope(5, { type: "resync_required" }));
+    });
+    await waitFor(() => expect(useJobsStore.getState().lastSeq).toBe(9));
+    // The resync snapshot replaced the running job with its terminal version: no toast.
+    expect(useUiStore.getState().toasts).toHaveLength(0);
+
+    // A stale event covered by the snapshot is discarded and produces no toast.
+    act(() => {
+      handler!(
+        makeEnvelope(8, {
+          type: "job_updated",
+          data: makeJob({
+            id: "job-b",
+            state: "succeeded",
+            revision: 2,
+            title: "Install B",
+          }),
+        }),
+      );
+    });
+    expect(useUiStore.getState().toasts).toHaveLength(0);
+
+    // A newer live transition after the resync still toasts once.
+    act(() => {
+      handler!(
+        makeEnvelope(10, {
+          type: "job_updated",
+          data: makeJob({
+            id: "job-b",
+            state: "succeeded",
+            revision: 2,
+            title: "Install B",
+          }),
+        }),
+      );
+    });
+    expect(useUiStore.getState().toasts).toHaveLength(1);
+    expect(useUiStore.getState().toasts[0]).toMatchObject({
+      kind: "success",
+      title: "Установлено",
+      description: "Install B",
+    });
     unmount();
   });
 });

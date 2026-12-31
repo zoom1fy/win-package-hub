@@ -77,4 +77,77 @@ describe("HistoryList error actions", () => {
       within(lostRow).queryByRole("button", { name: "Повторить" }),
     ).not.toBeInTheDocument();
   });
+
+  it("offers an agreements retry for package agreements and explains source agreements", async () => {
+    const user = userEvent.setup();
+    useSessionStore.getState().hydrateFromSnapshot(makeSnapshot({ settings: makeSettings() }));
+
+    const target = fakeRef("7zip.7zip", "winget", "winget");
+    const packageJob = makeJob({
+      id: "hist-agreements-package",
+      action: "upgrade",
+      title: "Upgrade 7zip.7zip",
+      state: "failed",
+      execution: "local",
+      target,
+      error: {
+        code: "agreements_required",
+        message: "package agreements not accepted",
+        retryable: false,
+        details: { agreements_required: { kind: "package", package: target, source_id: null } },
+      },
+    });
+    const sourceJob = makeJob({
+      id: "hist-agreements-source",
+      action: "install",
+      title: "Install Store App",
+      state: "failed",
+      execution: "local",
+      error: {
+        code: "agreements_required",
+        message: "source agreements not accepted",
+        retryable: false,
+        details: { agreements_required: { kind: "source", package: null, source_id: "msstore" } },
+      },
+    });
+    vi.spyOn(api, "listHistory").mockResolvedValue({ items: [packageJob, sourceJob], total: 2 });
+    const submitSpy = vi
+      .spyOn(api, "submitJob")
+      .mockResolvedValue(makeSubmitResult({ job: makeJob({ id: "hist-new", action: "upgrade" }) }));
+
+    renderWithProviders(<HistoryList />, { withRouter: false });
+
+    const packageTitle = await screen.findByText("Upgrade 7zip.7zip");
+    await user.click(packageTitle.closest("button") as HTMLButtonElement);
+    const retryButton = await screen.findByRole("button", {
+      name: "Повторить с принятием соглашений",
+    });
+    await user.click(retryButton);
+    await waitFor(() => expect(submitSpy).toHaveBeenCalledTimes(1));
+    expect(submitSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "upgrade",
+        package: target,
+        scope: "any",
+        version: null,
+        accept_package_agreements: true,
+      }),
+    );
+    expect(useUiStore.getState().toasts.at(-1)).toMatchObject({
+      kind: "success",
+      title: "Операция отправлена с принятыми условиями",
+    });
+
+    const sourceTitle = screen.getByText("Install Store App");
+    await user.click(sourceTitle.closest("button") as HTMLButtonElement);
+    const sourceRow = sourceTitle.closest("li") as HTMLElement;
+    expect(
+      within(sourceRow).getByText(
+        "Требуется принять соглашения источника — откройте раздел «Источники».",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(sourceRow).queryByRole("button", { name: "Повторить с принятием соглашений" }),
+    ).not.toBeInTheDocument();
+  });
 });

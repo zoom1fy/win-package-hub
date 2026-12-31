@@ -50,9 +50,13 @@ export interface EnvelopeResult {
   accepted: boolean;
   /** Newer job snapshot was stored. */
   jobApplied?: JobSnapshotDto;
+  /** Job snapshot held before this event (`null` when the job was not in the store). */
+  jobPrevious?: JobSnapshotDto | null;
   /** Newer batch snapshot was stored. */
   batchApplied?: BatchSnapshotDto;
-  /** A job reached a terminal state; the history list should be invalidated. */
+  /** Batch snapshot held before this event (`null` when the batch was not in the store). */
+  batchPrevious?: BatchSnapshotDto | null;
+  /** A job reached a terminal state (informational; history refresh uses `data_changed`). */
   historyDirty?: boolean;
   /** The stream lagged; the caller must re-sync via `app_snapshot()`. */
   resyncRequired?: boolean;
@@ -156,6 +160,7 @@ export const useJobsStore = create<JobsState>((set, get) => ({
         return {
           accepted: true,
           jobApplied: job,
+          jobPrevious: previous ?? null,
           historyDirty: nowTerminal && !wasTerminal,
         };
       }
@@ -166,7 +171,7 @@ export const useJobsStore = create<JobsState>((set, get) => ({
           return { accepted: true, reason: "stale_revision" };
         }
         get().upsertBatch(batch);
-        return { accepted: true, batchApplied: batch };
+        return { accepted: true, batchApplied: batch, batchPrevious: previous ?? null };
       }
       case "resync_required":
         return { accepted: true, resyncRequired: true };

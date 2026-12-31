@@ -6,8 +6,11 @@ import { useSessionStore } from "../../stores/session";
 import {
   makeCapabilities,
   makeInstalled,
+  makeJob,
   makeProvider,
+  makeSettings,
   makeSnapshot,
+  makeSubmitResult,
   makeUpgrade,
 } from "../../test/fixtures";
 import { renderWithProviders } from "../../test/render";
@@ -151,6 +154,70 @@ describe("InstalledPage on real winget-style data", () => {
     // The mutation is not triggered until the user confirms.
     const submitSpy = vi.spyOn(api, "submitJob");
     expect(submitSpy).not.toHaveBeenCalled();
+  });
+
+  it("submits an upgrade request using the current install defaults from settings", async () => {
+    useSessionStore.getState().hydrateFromSnapshot(
+      makeSnapshot({
+        seq: 1,
+        providers: [makeWingetProvider()],
+        settings: makeSettings({
+          install: {
+            default_scope: "any",
+            default_mode: "silent",
+            accept_package_agreements: true,
+            accept_source_agreements: false,
+            auto_refresh_sources: false,
+            skip_dependencies: true,
+          },
+        }),
+      }),
+    );
+    vi.spyOn(api, "listInstalled").mockResolvedValue([githubCliRecord]);
+    vi.spyOn(api, "listUpgrades").mockResolvedValue([githubCliUpgrade]);
+    const submitSpy = vi.spyOn(api, "submitJob").mockResolvedValue(
+      makeSubmitResult({
+        job: makeJob({ id: "job-up", action: "upgrade", title: "Upgrade GitHub.cli" }),
+      }),
+    );
+
+    renderWithProviders(<InstalledPage />);
+    await screen.findByText("Установлено: 1");
+    const row = within(screen.getByText("GitHub CLI").closest("li") as HTMLElement);
+    fireEvent.click(row.getByRole("button", { name: "Обновить" }));
+
+    await waitFor(() => expect(submitSpy).toHaveBeenCalledTimes(1));
+    expect(submitSpy).toHaveBeenCalledWith({
+      action: "upgrade",
+      package: githubCliUpgrade.package,
+      version: "2.108.0",
+      scope: "user",
+      mode: "silent",
+      accept_package_agreements: true,
+      skip_dependencies: true,
+    });
+  });
+
+  it("never offers upgrade or install for ARP records without a source (only uninstall)", async () => {
+    const bogusUpgrade = makeUpgrade({
+      package: { provider: "winget", id: LONG_ARP_ID, source: null },
+      name: arpRecord.name,
+      installed_version: "Unknown",
+      available_version: "1.0.0",
+      scope: "unknown",
+    });
+    vi.spyOn(api, "listInstalled").mockResolvedValue([arpRecord]);
+    vi.spyOn(api, "listUpgrades").mockResolvedValue([bogusUpgrade]);
+
+    renderWithProviders(<InstalledPage />);
+    await screen.findByText("Установлено: 1");
+    const row = within(screen.getByText(arpRecord.name).closest("li") as HTMLElement);
+    expect(row.queryByRole("button", { name: "Обновить" })).not.toBeInTheDocument();
+    expect(row.queryByRole("button", { name: "Установить" })).not.toBeInTheDocument();
+    expect(row.getByRole("button", { name: "Удалить" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Только с обновлениями" }));
+    expect(screen.queryByText(arpRecord.name)).not.toBeInTheDocument();
   });
 
   it("shows a mapped Russian error with retry when installed list loading fails", async () => {

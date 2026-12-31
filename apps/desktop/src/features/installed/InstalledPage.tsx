@@ -51,6 +51,9 @@ function InstalledRow({
   const activeJob = useJobsStore((state) => selectActiveJobForPackage(state, item.package));
   const localRecord = isLocalWingetRecord(item.package);
   const unknownVersion = isUnknownVersion(item.installed_version);
+  // Local ARP/MSIX entries have no catalog source: there is no upgrade path for them,
+  // only uninstall (even if a candidate with the same id somehow showed up).
+  const availableUpgrade = localRecord ? null : upgrade;
 
   return (
     <li className="pkg-row">
@@ -60,10 +63,10 @@ function InstalledRow({
             <span className="pkg-row__name" title={item.name}>
               {item.name}
             </span>
-            {upgrade ? (
-              <Badge tone="warning" icon="arrow-up" title={`${item.installed_version} → ${upgrade.available_version}`}>
+            {availableUpgrade ? (
+              <Badge tone="warning" icon="arrow-up" title={`${item.installed_version} → ${availableUpgrade.available_version}`}>
                 {t("installed.upgradeAvailable", {
-                  version: formatVersion(upgrade.available_version, "—"),
+                  version: formatVersion(availableUpgrade.available_version, "—"),
                 })}
               </Badge>
             ) : null}
@@ -95,7 +98,7 @@ function InstalledRow({
           <Badge tone="neutral">{scopeLabel(t, item.scope)}</Badge>
         </div>
         <div className="pkg-row__actions">
-          {upgrade ? (
+          {availableUpgrade ? (
             <Button
               size="sm"
               variant="primary"
@@ -103,7 +106,7 @@ function InstalledRow({
               disabled={!canUpgrade || upgradePending}
               loading={upgrading}
               title={!canUpgrade ? t("discover.capabilityUpgradeOff") : undefined}
-              onClick={() => onUpgrade(upgrade)}
+              onClick={() => onUpgrade(availableUpgrade)}
             >
               {t("action.upgrade")}
             </Button>
@@ -138,6 +141,7 @@ export function InstalledPage() {
   const usable = isCatalogUsable(provider);
   const capabilities = provider?.capabilities ?? null;
 
+  const settings = useSessionStore((state) => state.settings);
   const [filter, setFilter] = useState("");
   const [onlyUpgradable, setOnlyUpgradable] = useState(false);
   const [uninstallTarget, setUninstallTarget] = useState<InstalledPackageDto | null>(null);
@@ -151,7 +155,12 @@ export function InstalledPage() {
   const items = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     return allItems.filter((item) => {
-      if (onlyUpgradable && !badges.index.findUpgrade(item.package)) return false;
+      if (
+        onlyUpgradable &&
+        (isLocalWingetRecord(item.package) || !badges.index.findUpgrade(item.package))
+      ) {
+        return false;
+      }
       if (!needle) return true;
       return (
         item.name.toLowerCase().includes(needle) ||
@@ -169,7 +178,7 @@ export function InstalledPage() {
   };
 
   const onUpgrade = (upgrade: UpgradeCandidateDto) => {
-    settle(upgradeMutation.mutateAsync(buildUpgradeRequest(upgrade)), {
+    settle(upgradeMutation.mutateAsync(buildUpgradeRequest(upgrade, settings)), {
       onSuccess: (result) => {
         toastSuccess(
           result.deduplicated ? t("upgrade.dedup") : t("upgrade.success"),

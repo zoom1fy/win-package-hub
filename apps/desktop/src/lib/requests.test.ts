@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { fakeRef, makeInstalled, makeJob, makeSettings, makeUpgrade } from "../test/fixtures";
 import {
+  agreementsKind,
+  buildAgreementsRetryRequest,
   buildElevatedRetryRequest,
   buildInstallRequest,
   buildUninstallRequest,
   buildUpgradeAllRequest,
   buildUpgradeRequest,
+  canAgreementsRetry,
   canElevatedRetry,
   scopeInfoToRequestScope,
 } from "./requests";
@@ -49,16 +52,36 @@ describe("submit request builders", () => {
     expect(buildUninstallRequest(makeInstalled({ scope: "unknown" })).scope).toBe("any");
   });
 
-  it("builds a single upgrade request for the available version", () => {
+  it("builds a single upgrade request for the available version with safe defaults", () => {
     const request = buildUpgradeRequest(makeUpgrade({ scope: "user" }));
     expect(request).toEqual({
       action: "upgrade",
       package: { provider: "fake", id: "Git.Git", source: null },
       version: "2.47.1",
       scope: "user",
-      mode: "silent",
+      mode: "default",
       accept_package_agreements: false,
       skip_dependencies: false,
+    });
+  });
+
+  it("uses install defaults from settings for a single upgrade request", () => {
+    const settings = makeSettings();
+    settings.install.default_scope = "machine";
+    settings.install.default_mode = "silent";
+    settings.install.accept_package_agreements = true;
+    settings.install.skip_dependencies = true;
+
+    // `default_scope` must not leak into an upgrade: scope comes from the candidate.
+    const request = buildUpgradeRequest(makeUpgrade({ scope: "unknown" }), settings);
+    expect(request).toEqual({
+      action: "upgrade",
+      package: { provider: "fake", id: "Git.Git", source: null },
+      version: "2.47.1",
+      scope: "any",
+      mode: "silent",
+      accept_package_agreements: true,
+      skip_dependencies: true,
     });
   });
 
@@ -219,6 +242,196 @@ describe("buildElevatedRetryRequest", () => {
       buildElevatedRetryRequest(
         makeJob({ state: "failed", execution: "elevated", error: null }),
         customSettings(),
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("agreements_required helpers", () => {
+  function agreementsJob(
+    details: unknown,
+    overrides: Parameters<typeof makeJob>[0] = {},
+  ) {
+    return makeJob({
+      action: "install",
+      state: "failed",
+      execution: "local",
+      target: fakeRef("7zip.7zip", "winget", "winget"),
+      error: {
+        code: "agreements_required",
+        message: "package agreements not accepted",
+        retryable: false,
+        // Mirrors `JobErrorDto.details` (serialized provider error).
+        details: details as never,
+      },
+      ...overrides,
+    });
+  }
+
+  function packageAgreementsDetails() {
+    return {
+      agreements_required: {
+        kind: "package",
+        package: fakeRef("7zip.7zip", "winget", "winget"),
+        source_id: null,
+      },
+    };
+  }
+
+  function sourceAgreementsDetails() {
+    return {
+      agreements_required: {
+        kind: "source",
+        package: null,
+        source_id: "msstore",
+      },
+    };
+  }
+
+  function agreementSettings() {
+    return makeSettings({
+      install: {
+        default_scope: "user",
+        default_mode: "silent",
+        accept_package_agreements: false,
+        accept_source_agreements: false,
+        auto_refresh_sources: false,
+        skip_dependencies: true,
+      },
+    });
+  }
+
+  it("reads the agreement kind from JobError.details (object or JSON string)", () => {
+    expect(agreementsKind(agreementsJob(packageAgreementsDetails()))).toBe("package");
+    expect(agreementsKind(agreementsJob(sourceAgreementsDetails()))).toBe("source");
+    // `details` can also arrive as a JSON string.
+    expect(agreementsKind(agreementsJob(JSON.stringify(packageAgreementsDetails())))).toBe(
+      "package",
+    );
+    expect(agreementsKind(agreementsJob(JSON.stringify(sourceAgreementsDetails())))).toBe(
+      "source",
+    );
+  });
+
+  it("returns null for missing, malformed or unrelated details", () => {
+    expect(agreementsKind(agreementsJob(null))).toBeNull();
+    expect(agreementsKind(agreementsJob(undefined))).toBeNull();
+    expect(agreementsKind(agreementsJob({}))).toBeNull();
+    expect(agreementsKind(agreementsJob({ agreements_required: null }))).toBeNull();
+    expect(agreementsKind(agreementsJob({ agreements_required: { kind: "other" } }))).toBeNull();
+    expect(agreementsKind(agreementsJob("{not valid json"))).toBeNull();
+    expect(agreementsKind(agreementsJob(packageAgreementsDetails(), { error: null }))).toBeNull();
+    expect(
+      agreementsKind(
+        agreementsJob(packageAgreementsDetails(), {
+          error: { code: "requires_elevation", message: "admin", retryable: false },
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it("allows retry only for package agreements on install/upgrade jobs with a target", () => {
+    const install = agreementsJob(packageAgreementsDetails());
+    expect(canAgreementsRetry(install)).toBe(true);
+    expect(canAgreementsRetry({ ...install, action: "upgrade" })).toBe(true);
+    expect(canAgreementsRetry({ ...install, action: "uninstall" })).toBe(false);
+    expect(canAgreementsRetry({ ...install, target: null })).toBe(false);
+    expect(canAgreementsRetry(agreementsJob(sourceAgreementsDetails()))).toBe(false);
+    expect(
+      canAgreementsRetry(
+        agreementsJob(sourceAgreementsDetails(), { error: { code: "blocked_by_policy", message: "x", retryable: false } }),
+      ),
+    ).toBe(false);
+  });
+
+  it("rebuilds a local install request accepting package agreements with settings defaults", () => {
+    const job = agreementsJob(packageAgreementsDetails(), { execution: "local" });
+    expect(buildAgreementsRetryRequest(job, agreementSettings())).toEqual({
+      action: "install",
+      package: fakeRef("7zip.7zip", "winget", "winget"),
+      version: null,
+      scope: "user",
+      mode: "silent",
+      install_location: null,
+      accept_package_agreements: true,
+      skip_dependencies: true,
+    });
+  });
+
+  it("uses machine scope for elevated jobs (original scope is not in the snapshot)", () => {
+    const job = agreementsJob(packageAgreementsDetails(), { execution: "elevated" });
+    expect(buildAgreementsRetryRequest(job, agreementSettings())).toEqual({
+      action: "install",
+      package: fakeRef("7zip.7zip", "winget", "winget"),
+      version: null,
+      scope: "machine",
+      mode: "silent",
+      install_location: null,
+      accept_package_agreements: true,
+      skip_dependencies: true,
+    });
+  });
+
+  it("rebuilds an upgrade request accepting package agreements for the latest version", () => {
+    const localUpgrade = agreementsJob(packageAgreementsDetails(), { action: "upgrade" });
+    expect(buildAgreementsRetryRequest(localUpgrade, agreementSettings())).toEqual({
+      action: "upgrade",
+      package: fakeRef("7zip.7zip", "winget", "winget"),
+      version: null,
+      scope: "user",
+      mode: "silent",
+      accept_package_agreements: true,
+      skip_dependencies: true,
+    });
+
+    const elevatedUpgrade = agreementsJob(packageAgreementsDetails(), {
+      action: "upgrade",
+      execution: "elevated",
+    });
+    expect(buildAgreementsRetryRequest(elevatedUpgrade, makeSettings())).toEqual({
+      action: "upgrade",
+      package: fakeRef("7zip.7zip", "winget", "winget"),
+      version: null,
+      scope: "machine",
+      mode: "default",
+      accept_package_agreements: true,
+      skip_dependencies: false,
+    });
+  });
+
+  it("falls back to safe defaults when settings are missing", () => {
+    const job = agreementsJob(packageAgreementsDetails());
+    expect(buildAgreementsRetryRequest(job, null)).toEqual({
+      action: "install",
+      package: fakeRef("7zip.7zip", "winget", "winget"),
+      version: null,
+      scope: "any",
+      mode: "default",
+      install_location: null,
+      accept_package_agreements: true,
+      skip_dependencies: false,
+    });
+    expect(buildAgreementsRetryRequest(job, undefined)).toMatchObject({
+      scope: "any",
+      mode: "default",
+      accept_package_agreements: true,
+    });
+  });
+
+  it("returns null for uninstall, source agreements and jobs without a target", () => {
+    expect(
+      buildAgreementsRetryRequest(
+        agreementsJob(packageAgreementsDetails(), { action: "uninstall" }),
+        agreementSettings(),
+      ),
+    ).toBeNull();
+    expect(
+      buildAgreementsRetryRequest(agreementsJob(sourceAgreementsDetails()), agreementSettings()),
+    ).toBeNull();
+    expect(
+      buildAgreementsRetryRequest(
+        agreementsJob(packageAgreementsDetails(), { target: null }),
+        agreementSettings(),
       ),
     ).toBeNull();
   });

@@ -1,8 +1,15 @@
 // Toast helpers usable from components and plain event handlers alike.
 
-import { useUiStore } from "../stores/ui";
+import { useUiStore, type ToastKind } from "../stores/ui";
 import { describeError } from "./errors";
 import { t } from "./i18n";
+
+/** Fully resolved toast payload (ready to be pushed into the UI store). */
+export interface ToastPayload {
+  kind: ToastKind;
+  title: string;
+  description?: string;
+}
 
 export function toastSuccess(title: string, description?: string): void {
   useUiStore.getState().pushToast({
@@ -83,7 +90,8 @@ export function toastHelperActionError(error: unknown, action: "stop" | "restart
   toastError(error, t("helper.action.error"));
 }
 
-export function toastError(error: unknown, fallbackTitle?: string): void {
+/** Builds the error toast payload without pushing it (shared with job completion toasts). */
+export function describeErrorToast(error: unknown, fallbackTitle?: string): ToastPayload {
   const info = describeError(error);
   const title = fallbackTitle ?? info.title;
   const parts: string[] = [];
@@ -92,9 +100,13 @@ export function toastError(error: unknown, fallbackTitle?: string): void {
   if (detail) parts.push(detail);
   if (info.code) parts.push(`${t("error.code", { code: info.code })}`);
   const description = parts.join(" · ");
-  useUiStore.getState().pushToast({
+  return {
     kind: "error",
     title,
     ...(description ? { description } : {}),
-  });
+  };
+}
+
+export function toastError(error: unknown, fallbackTitle?: string): void {
+  useUiStore.getState().pushToast(describeErrorToast(error, fallbackTitle));
 }

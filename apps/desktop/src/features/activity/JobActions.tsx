@@ -3,12 +3,13 @@ import { Button, type ButtonSize, type ButtonVariant } from "../../components/Bu
 import { settle, toastError, toastSuccess } from "../../lib/feedback";
 import { useT } from "../../lib/i18n";
 import {
+  useAgreementsRetry,
   useCancelJobMutation,
   useElevatedRetry,
   useRefreshCatalogLists,
   useRetryJobMutation,
 } from "../../lib/mutations";
-import { canElevatedRetry } from "../../lib/requests";
+import { canAgreementsRetry, canElevatedRetry } from "../../lib/requests";
 import { selectPrimaryProviderId, useSessionStore } from "../../stores/session";
 
 /** "Отменить" action for jobs in queued / waiting_for_elevation / running. */
@@ -91,6 +92,45 @@ export function ElevatedRetryButton({ job, size = "sm" }: { job: JobSnapshotDto;
       }
     >
       {label}
+    </Button>
+  );
+}
+
+/**
+ * "Повторить с принятием соглашений" for `agreements_required` jobs whose agreements are
+ * package-level (`kind = "package"`): submits a NEW install/upgrade request with
+ * `accept_package_agreements: true` built from the failed job and current install defaults.
+ * Shown only when `canAgreementsRetry(job)` is true.
+ */
+export function AgreementsRetryButton({
+  job,
+  size = "sm",
+}: {
+  job: JobSnapshotDto;
+  size?: ButtonSize;
+}) {
+  const t = useT();
+  const agreementsRetry = useAgreementsRetry();
+  if (!canAgreementsRetry(job)) return null;
+  return (
+    <Button
+      size={size}
+      variant="primary"
+      icon="check-circle"
+      title={t("activity.agreementsRetry.hint")}
+      loading={agreementsRetry.isPending}
+      onClick={() =>
+        settle(agreementsRetry.mutateAsync(job), {
+          onSuccess: (result) =>
+            toastSuccess(
+              result.deduplicated ? t("install.dedup") : t("activity.agreementsRetry.success"),
+              result.job.title,
+            ),
+          onError: (error) => toastError(error, t("activity.agreementsRetry.error")),
+        })
+      }
+    >
+      {t("activity.agreementsRetry.button")}
     </Button>
   );
 }

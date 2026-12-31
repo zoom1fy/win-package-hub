@@ -396,4 +396,94 @@ describe("JobCard", () => {
       expect(screen.queryByText(/Installing Git\.Git\.\.\./)).not.toBeInTheDocument(),
     );
   });
+
+  it("offers an agreements retry for package agreements_required failures", async () => {
+    const user = userEvent.setup();
+    const settings = makeSettings();
+    settings.install.default_scope = "user";
+    settings.install.default_mode = "silent";
+    settings.install.accept_package_agreements = false;
+    settings.install.skip_dependencies = true;
+    useSessionStore.getState().hydrateFromSnapshot(makeSnapshot({ settings }));
+
+    const target = fakeRef("7zip.7zip", "winget", "winget");
+    const job = makeJob({
+      id: "job-agreements",
+      action: "install",
+      state: "failed",
+      execution: "local",
+      target,
+      title: "Install 7zip.7zip",
+      error: {
+        code: "agreements_required",
+        message: "package agreements not accepted",
+        retryable: false,
+        details: { agreements_required: { kind: "package", package: target, source_id: null } },
+      },
+    });
+    const newJob = makeJob({
+      id: "job-agreements-retry",
+      action: "install",
+      state: "queued",
+      target,
+      title: "Install 7zip.7zip",
+    });
+    const submitSpy = vi
+      .spyOn(api, "submitJob")
+      .mockResolvedValue(makeSubmitResult({ job: newJob }));
+    const retrySpy = vi.spyOn(api, "retryJob");
+
+    renderWithProviders(<JobCard job={job} />, { withRouter: false });
+
+    expect(screen.getByText("Нужно принять условия")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Повторить" })).not.toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Повторить с принятием соглашений" });
+    expect(button).toHaveAttribute("title", expect.stringContaining("принятыми условиями пакета"));
+
+    await user.click(button);
+    await waitFor(() => expect(submitSpy).toHaveBeenCalledTimes(1));
+    expect(retrySpy).not.toHaveBeenCalled();
+    expect(submitSpy).toHaveBeenCalledWith({
+      action: "install",
+      package: target,
+      version: null,
+      scope: "user",
+      mode: "silent",
+      install_location: null,
+      accept_package_agreements: true,
+      skip_dependencies: true,
+    });
+    await waitFor(() =>
+      expect(useJobsStore.getState().jobsById["job-agreements-retry"]).toEqual(newJob),
+    );
+    expect(useUiStore.getState().toasts.at(-1)).toMatchObject({
+      kind: "success",
+      title: "Операция отправлена с принятыми условиями",
+    });
+  });
+
+  it("explains source agreements_required without offering a retry button", () => {
+    const job = makeJob({
+      id: "job-agreements-source",
+      action: "install",
+      state: "failed",
+      execution: "local",
+      error: {
+        code: "agreements_required",
+        message: "source agreements not accepted",
+        retryable: false,
+        details: { agreements_required: { kind: "source", package: null, source_id: "msstore" } },
+      },
+    });
+    renderWithProviders(<JobCard job={job} />, { withRouter: false });
+
+    expect(screen.getByText("Нужно принять условия")).toBeInTheDocument();
+    expect(
+      screen.getByText("Требуется принять соглашения источника — откройте раздел «Источники»."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Повторить с принятием соглашений" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Повторить" })).not.toBeInTheDocument();
+  });
 });
