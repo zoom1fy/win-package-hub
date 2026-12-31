@@ -1,8 +1,14 @@
-//! Public client handle that dispatches COM work to a dedicated MTA worker thread.
+//! Public client handle that dispatches COM work to dedicated MTA worker threads.
+//!
+//! Read operations run on a persistent read-only worker thread. Mutations run on a separate
+//! worker thread that is started lazily on the first mutation; because winget's COM server
+//! is out-of-proc, the read worker keeps answering `FindPackages` calls while a mutation is
+//! in flight on the mutation worker.
 
 use crate::com::session::ComSession;
 use crate::dto::{InstalledHit, ListResult, PackageHit, SourceInfo, UpgradeHit};
 use crate::error::WingetError;
+use crate::mutation::{MutationContext, MutationOptions, MutationOutcome, UninstallOptions};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
@@ -14,48 +20,32 @@ const COINIT_MULTITHREADED: u32 = 0x0;
 
 type Job = Box<dyn FnOnce(&mut ComSession) + Send + 'static>;
 
-/// Read-only client for the Windows Package Manager COM API.
+/// Client for the Windows Package Manager COM API (reads and user-scope mutations).
 ///
-/// The client owns one OS thread initialized as a COM multithreaded apartment. The thread
-/// hosts `PackageManager` and connected catalogs; every method sends a command to that
-/// thread and waits for the result, so the COM objects are only ever touched from their
-/// owning apartment. The client is cheap to keep alive and can be shared between threads.
+/// The client owns a read-only COM worker thread (MTA apartment, `PackageManager` and
+/// connected catalogs) and a lazily created mutation worker thread with its own COM
+/// session. Every method sends a command to the corresponding worker and waits for its
+/// reply, so COM objects are only ever touched from their owning apartment. Reads never
+/// queue behind a running mutation; mutations are serialized on the mutation worker.
+///
+/// The client is cheap to keep alive and can be shared between threads.
 ///
 /// The executable must have `Microsoft.Management.Deployment.winmd` next to it (see
 /// `docs/poc-winget.md`).
 pub struct WingetClient {
-    jobs: Mutex<Option<Sender<Job>>>,
-    thread: Option<JoinHandle<()>>,
+    reader: WorkerHandle,
+    mutator: Mutex<Option<WorkerHandle>>,
 }
 
 impl WingetClient {
-    /// Starts the COM worker thread and activates `PackageManager`.
+    /// Starts the read-only COM worker thread and activates `PackageManager`.
+    ///
+    /// The mutation worker is started lazily on the first mutation call.
     pub fn new() -> Result<Self, WingetError> {
-        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), WingetError>>(1);
-        let (jobs_tx, jobs_rx) = mpsc::channel::<Job>();
-        let thread = thread::Builder::new()
-            .name("winget-com".to_owned())
-            .spawn(move || worker_main(&jobs_rx, ready_tx))
-            .map_err(|err| {
-                WingetError::WorkerUnavailable(format!("failed to spawn COM worker thread: {err}"))
-            })?;
-
-        match ready_rx.recv() {
-            Ok(Ok(())) => Ok(Self {
-                jobs: Mutex::new(Some(jobs_tx)),
-                thread: Some(thread),
-            }),
-            Ok(Err(err)) => {
-                let _ = thread.join();
-                Err(err)
-            }
-            Err(_) => {
-                let _ = thread.join();
-                Err(WingetError::WorkerUnavailable(
-                    "COM worker thread exited during startup".to_owned(),
-                ))
-            }
-        }
+        Ok(Self {
+            reader: WorkerHandle::spawn("winget-com-read")?,
+            mutator: Mutex::new(None),
+        })
     }
 
     /// Returns the winget version reported by `PackageManager.Version`.
@@ -89,40 +79,175 @@ impl WingetClient {
         self.run(ComSession::upgrades)
     }
 
+    /// Installs a package by exact id through `IPackageManager.InstallPackageAsync`.
+    ///
+    /// * `source` — optional source id/name (`winget`, `msstore`, ...); `None` searches the
+    ///   usable default remote sources through a composite catalog.
+    /// * `options.version` — exact version resolved from `CatalogPackage.AvailableVersions`;
+    ///   `None` uses winget's default install version.
+    /// * Progress events are delivered to `context` while the operation is running.
+    /// * Cancellation: call `context.cancel()` / `CancelToken::cancel()` from any thread; the
+    ///   worker calls `Cancel()` on the running WinRT operation and returns
+    ///   [`crate::MutationStatus::Cancelled`] once it reaches the canceled state.
+    pub fn install(
+        &self,
+        id: &str,
+        source: Option<&str>,
+        options: &MutationOptions,
+        context: &MutationContext,
+    ) -> Result<MutationOutcome, WingetError> {
+        let id = id.to_owned();
+        let source = source.map(str::to_owned);
+        let options = options.clone();
+        let context = context.clone();
+        self.run_mutation(move |session| {
+            session.install(&id, source.as_deref(), &options, &context)
+        })
+    }
+
+    /// Uninstalls an installed package by exact id through
+    /// `IPackageManager3.UninstallPackageAsync`.
+    ///
+    /// The package is looked up in the composite installed catalog (`LocalCatalogs`),
+    /// optionally restricted to one explicit `source`. Progress/cancellation semantics match
+    /// [`WingetClient::install`].
+    pub fn uninstall(
+        &self,
+        id: &str,
+        source: Option<&str>,
+        options: &UninstallOptions,
+        context: &MutationContext,
+    ) -> Result<MutationOutcome, WingetError> {
+        let id = id.to_owned();
+        let source = source.map(str::to_owned);
+        let options = options.clone();
+        let context = context.clone();
+        self.run_mutation(move |session| {
+            session.uninstall(&id, source.as_deref(), &options, &context)
+        })
+    }
+
+    /// Upgrades an installed package by exact id through
+    /// `IPackageManager3.UpgradePackageAsync`.
+    ///
+    /// Progress/cancellation semantics match [`WingetClient::install`].
+    pub fn upgrade(
+        &self,
+        id: &str,
+        source: Option<&str>,
+        options: &MutationOptions,
+        context: &MutationContext,
+    ) -> Result<MutationOutcome, WingetError> {
+        let id = id.to_owned();
+        let source = source.map(str::to_owned);
+        let options = options.clone();
+        let context = context.clone();
+        self.run_mutation(move |session| {
+            session.upgrade(&id, source.as_deref(), &options, &context)
+        })
+    }
+
     fn run<T, F>(&self, operation: F) -> Result<T, WingetError>
     where
         T: Send + 'static,
         F: FnOnce(&mut ComSession) -> Result<T, WingetError> + Send + 'static,
     {
-        let (reply_tx, reply_rx) = mpsc::sync_channel::<Result<T, WingetError>>(1);
-        let job: Job = Box::new(move |session| {
-            // The receiver may already be gone if the caller was dropped while waiting.
-            let _ = reply_tx.send(operation(session));
-        });
+        self.reader.run(operation)
+    }
 
-        {
-            let guard = match self.jobs.lock() {
+    fn run_mutation<T, F>(&self, operation: F) -> Result<T, WingetError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut ComSession) -> Result<T, WingetError> + Send + 'static,
+    {
+        let sender = {
+            let mut guard = match self.mutator.lock() {
                 Ok(guard) => guard,
                 Err(poisoned) => poisoned.into_inner(),
             };
-            let sender = guard.as_ref().ok_or_else(|| {
-                WingetError::WorkerUnavailable("client has been shut down".to_owned())
-            })?;
-            sender.send(job).map_err(|_| {
-                WingetError::WorkerUnavailable("COM worker thread has stopped".to_owned())
-            })?;
-        }
-
-        reply_rx.recv().map_err(|_| {
-            WingetError::WorkerUnavailable("COM worker thread stopped before replying".to_owned())
-        })?
+            if guard.is_none() {
+                *guard = Some(WorkerHandle::spawn("winget-com-mutate")?);
+            }
+            match guard.as_ref() {
+                Some(worker) => worker.sender()?,
+                None => {
+                    return Err(WingetError::WorkerUnavailable(
+                        "mutation worker was not initialized".to_owned(),
+                    ))
+                }
+            }
+        };
+        dispatch(sender, operation)
     }
 }
 
 impl Drop for WingetClient {
     fn drop(&mut self) {
-        // Dropping the sender closes the channel and lets the worker exit after the
-        // current job; the worker owns all COM objects and uninitializes COM on exit.
+        // Dropping the senders closes the channels and lets each worker exit after the
+        // current job; workers own their COM objects and uninitialize COM on exit.
+        self.reader.shutdown();
+        let mutator = match self.mutator.lock() {
+            Ok(mut guard) => guard.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        };
+        drop(mutator);
+    }
+}
+
+struct WorkerHandle {
+    jobs: Mutex<Option<Sender<Job>>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl WorkerHandle {
+    fn spawn(name: &'static str) -> Result<Self, WingetError> {
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), WingetError>>(1);
+        let (jobs_tx, jobs_rx) = mpsc::channel::<Job>();
+        let thread = thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || worker_main(&jobs_rx, ready_tx))
+            .map_err(|err| {
+                WingetError::WorkerUnavailable(format!("failed to spawn COM worker thread: {err}"))
+            })?;
+
+        match ready_rx.recv() {
+            Ok(Ok(())) => Ok(Self {
+                jobs: Mutex::new(Some(jobs_tx)),
+                thread: Some(thread),
+            }),
+            Ok(Err(err)) => {
+                let _ = thread.join();
+                Err(err)
+            }
+            Err(_) => {
+                let _ = thread.join();
+                Err(WingetError::WorkerUnavailable(
+                    "COM worker thread exited during startup".to_owned(),
+                ))
+            }
+        }
+    }
+
+    fn sender(&self) -> Result<Sender<Job>, WingetError> {
+        let guard = match self.jobs.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| WingetError::WorkerUnavailable("client has been shut down".to_owned()))
+    }
+
+    fn run<T, F>(&self, operation: F) -> Result<T, WingetError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut ComSession) -> Result<T, WingetError> + Send + 'static,
+    {
+        dispatch(self.sender()?, operation)
+    }
+
+    fn shutdown(&mut self) {
         let sender = match self.jobs.lock() {
             Ok(mut guard) => guard.take(),
             Err(poisoned) => poisoned.into_inner().take(),
@@ -132,6 +257,30 @@ impl Drop for WingetClient {
             let _ = thread.join();
         }
     }
+}
+
+impl Drop for WorkerHandle {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn dispatch<T, F>(sender: Sender<Job>, operation: F) -> Result<T, WingetError>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut ComSession) -> Result<T, WingetError> + Send + 'static,
+{
+    let (reply_tx, reply_rx) = mpsc::sync_channel::<Result<T, WingetError>>(1);
+    let job: Job = Box::new(move |session| {
+        // The receiver may already be gone if the caller was dropped while waiting.
+        let _ = reply_tx.send(operation(session));
+    });
+    sender
+        .send(job)
+        .map_err(|_| WingetError::WorkerUnavailable("COM worker thread has stopped".to_owned()))?;
+    reply_rx.recv().map_err(|_| {
+        WingetError::WorkerUnavailable("COM worker thread stopped before replying".to_owned())
+    })?
 }
 
 /// Owns the thread's COM apartment initialization.
@@ -201,5 +350,6 @@ mod tests {
         fn assert_send_sync<T: Send + Sync + 'static>() {}
         assert_send_sync::<WingetClient>();
         assert_send_sync::<WingetError>();
+        assert_send_sync::<MutationContext>();
     }
 }

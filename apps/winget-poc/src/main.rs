@@ -1,11 +1,12 @@
-//! `winget-poc` — thin read-only CLI over the winget COM client in `wingui-winget`.
+//! `winget-poc` — thin CLI over the winget COM client in `wingui-winget` (reads + mutations).
 
+mod mutation_cli;
 mod render;
 
 use std::env;
 use std::fmt;
 use std::process::ExitCode;
-use wingui_winget::{WingetClient, WingetError};
+use wingui_winget::{MutationStatus, WingetClient, WingetError};
 
 const DEFAULT_SEARCH_LIMIT: u32 = 20;
 const DEFAULT_INSTALLED_LIMIT: u32 = 50;
@@ -26,9 +27,10 @@ fn enable_utf8_console() {
     }
 }
 
-enum CliError {
+pub(crate) enum CliError {
     Usage(String),
     Winget(WingetError),
+    Outcome(MutationStatus),
 }
 
 impl From<WingetError> for CliError {
@@ -42,6 +44,7 @@ impl fmt::Display for CliError {
         match self {
             Self::Usage(message) => f.write_str(message),
             Self::Winget(error) => write!(f, "{error}"),
+            Self::Outcome(status) => write!(f, "{status}"),
         }
     }
 }
@@ -60,11 +63,20 @@ fn main() -> ExitCode {
             eprintln!("ошибка: {error}");
             ExitCode::FAILURE
         }
+        Err(CliError::Outcome(status)) => {
+            if status.is_cancelled() {
+                eprintln!("операция отменена");
+                ExitCode::from(3)
+            } else {
+                eprintln!("операция завершилась со статусом {status}");
+                ExitCode::FAILURE
+            }
+        }
     }
 }
 
 const USAGE: &str = "\
-winget-poc — read-only проверка COM API winget
+winget-poc — проверка COM API winget (чтение и мутации)
 
 Использование:
   winget-poc version
@@ -72,11 +84,24 @@ winget-poc — read-only проверка COM API winget
   winget-poc search <запрос> [--limit N]
   winget-poc installed [--limit N]
   winget-poc upgrades
+  winget-poc install <id> [--source S] [--version V] [--scope user|machine|any]
+                     [--interactive|--silent|--default] [--accept-agreements]
+                     [--location PATH] [--skip-dependencies]
+                     [--cancel-after-ms N] [--log PATH] [--probe-reads N]
+  winget-poc uninstall <id> [--source S] [--scope user|machine|any]
+                       [--interactive|--silent|--default]
+                       [--cancel-after-ms N] [--log PATH] [--probe-reads N]
+  winget-poc upgrade <id> [--source S] [--version V] [--scope user|machine|any]
+                     [--interactive|--silent|--default] [--accept-agreements]
+                     [--location PATH] [--skip-dependencies]
+                     [--cancel-after-ms N] [--log PATH] [--probe-reads N]
 
 Параметры:
   --limit N   максимум результатов; 0 — без ограничения
               (по умолчанию: search — 20, installed — 50)
   -h, --help  показать эту справку
+
+Коды выхода для мутаций: 0 — Success, 3 — Cancelled, 1 — иной статус/ошибка, 2 — ошибка аргументов.
 ";
 
 fn print_usage() {
@@ -130,6 +155,9 @@ fn run() -> Result<(), CliError> {
             reject_extra_args(rest, "upgrades")?;
             cmd_upgrades()
         }
+        "install" => mutation_cli::run(mutation_cli::Kind::Install, rest),
+        "uninstall" => mutation_cli::run(mutation_cli::Kind::Uninstall, rest),
+        "upgrade" => mutation_cli::run(mutation_cli::Kind::Upgrade, rest),
         other => Err(CliError::Usage(format!("неизвестная подкоманда «{other}»"))),
     }
 }

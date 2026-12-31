@@ -20,6 +20,7 @@ use crate::dto::{
     InstalledHit, ListResult, PackageHit, SourceAgreement, SourceInfo, SourceOrigin, UpgradeHit,
 };
 use crate::error::WingetError;
+use std::collections::HashMap;
 use windows_core::Interface;
 
 /// A configured source reference together with its parsed description.
@@ -37,6 +38,11 @@ pub(crate) struct ComSession {
     /// Composite catalog used by `installed`/`upgrades` (installed packages correlated with
     /// remote packages); falls back to the raw installed catalog when no remote source is usable.
     local_catalog: Option<PackageCatalog>,
+    /// Connected single-source catalogs used by mutations with an explicit source.
+    source_catalogs: HashMap<String, PackageCatalog>,
+    /// Composite `LocalCatalogs` built from a single remote source (for `uninstall`/`upgrade`
+    /// with an explicit source).
+    local_catalogs_by_source: HashMap<String, PackageCatalog>,
 }
 
 impl ComSession {
@@ -52,7 +58,77 @@ impl ComSession {
             sources: None,
             search_catalog: None,
             local_catalog: None,
+            source_catalogs: HashMap::new(),
+            local_catalogs_by_source: HashMap::new(),
         })
+    }
+
+    /// Returns the `PackageManager` used by this session (for mutation calls).
+    pub(super) fn manager(&self) -> &PackageManager {
+        &self.manager
+    }
+
+    /// Drops the cached composite local catalog so the next lookup reconnects.
+    pub(super) fn reset_local_catalog(&mut self) {
+        self.local_catalog = None;
+    }
+
+    /// Returns the connected catalog for an explicit source (matched by id or name,
+    /// case-insensitively), caching it for the lifetime of the session.
+    pub(super) fn ensure_source_catalog(
+        &mut self,
+        source: &str,
+    ) -> Result<(PackageCatalog, SourceInfo), WingetError> {
+        let (reference, info) = self.find_source_entry(source)?;
+        if let Some(catalog) = self.source_catalogs.get(&info.id) {
+            return Ok((catalog.clone(), info));
+        }
+        let catalog = connect_catalog(&reference)?;
+        self.source_catalogs
+            .insert(info.id.clone(), catalog.clone());
+        Ok((catalog, info))
+    }
+
+    /// Builds/caches a composite `LocalCatalogs` catalog for installed packages correlated
+    /// with a single explicit remote source.
+    pub(super) fn ensure_local_catalog_for_source(
+        &mut self,
+        source: &str,
+    ) -> Result<(PackageCatalog, SourceInfo), WingetError> {
+        let (reference, info) = self.find_source_entry(source)?;
+        if let Some(catalog) = self.local_catalogs_by_source.get(&info.id) {
+            return Ok((catalog.clone(), info));
+        }
+        let catalog =
+            self.connect_composite(&[reference], CompositeSearchBehavior::LocalCatalogs)?;
+        self.local_catalogs_by_source
+            .insert(info.id.clone(), catalog.clone());
+        Ok((catalog, info))
+    }
+
+    fn find_source_entry(
+        &mut self,
+        source: &str,
+    ) -> Result<(PackageCatalogReference, SourceInfo), WingetError> {
+        if self.sources.is_none() {
+            self.sources = Some(self.fetch_sources()?);
+        }
+        let entries = match self.sources.as_ref() {
+            Some(entries) => entries,
+            None => {
+                return Err(WingetError::WorkerUnavailable(
+                    "source list was not initialized".to_owned(),
+                ))
+            }
+        };
+        let matched = entries
+            .iter()
+            .find(|entry| {
+                entry.info.id.eq_ignore_ascii_case(source)
+                    || entry.info.name.eq_ignore_ascii_case(source)
+            })
+            .ok_or_else(|| WingetError::SourceNotFound(source.to_owned()))?;
+        Ok((matched.reference.clone(), matched.info.clone()))
     }
 
     /// Returns `PackageManager.Version` (winget version reported by the COM server).
@@ -213,7 +289,7 @@ impl ComSession {
         connect_catalog(&composite_ref)
     }
 
-    fn ensure_search_catalog(&mut self) -> Result<&PackageCatalog, WingetError> {
+    pub(super) fn ensure_search_catalog(&mut self) -> Result<&PackageCatalog, WingetError> {
         if self.search_catalog.is_none() {
             let refs = self.usable_remote_refs()?;
             if refs.is_empty() {
@@ -233,7 +309,7 @@ impl ComSession {
         }
     }
 
-    fn ensure_local_catalog(&mut self) -> Result<&PackageCatalog, WingetError> {
+    pub(super) fn ensure_local_catalog(&mut self) -> Result<&PackageCatalog, WingetError> {
         if self.local_catalog.is_none() {
             let refs = self.usable_remote_refs()?;
             let catalog = if refs.is_empty() {
@@ -321,7 +397,7 @@ fn fetch_source_info(reference: &PackageCatalogReference) -> Result<SourceInfo, 
     })
 }
 
-fn create_find_options(limit: u32) -> Result<FindPackagesOptions, WingetError> {
+pub(super) fn create_find_options(limit: u32) -> Result<FindPackagesOptions, WingetError> {
     let options = activate::<FindPackagesOptions>(
         &CLSID_FIND_PACKAGES_OPTIONS,
         "CoCreateInstance(FindPackagesOptions)",
@@ -333,7 +409,7 @@ fn create_find_options(limit: u32) -> Result<FindPackagesOptions, WingetError> {
     Ok(options)
 }
 
-fn create_filter(
+pub(super) fn create_filter(
     field: PackageMatchField,
     option: PackageFieldMatchOption,
     value: &str,
@@ -348,7 +424,9 @@ fn create_filter(
     Ok(filter)
 }
 
-fn connect_catalog(reference: &PackageCatalogReference) -> Result<PackageCatalog, WingetError> {
+pub(super) fn connect_catalog(
+    reference: &PackageCatalogReference,
+) -> Result<PackageCatalog, WingetError> {
     let result = check("PackageCatalogReference.Connect", reference.Connect())?;
     let status = check("ConnectResult.Status", result.Status())?;
     if status.0 != ConnectResultStatus::Ok.0 {
@@ -366,7 +444,7 @@ fn connect_catalog(reference: &PackageCatalogReference) -> Result<PackageCatalog
     check("ConnectResult.PackageCatalog", result.PackageCatalog())
 }
 
-fn run_find(
+pub(super) fn run_find(
     catalog: &PackageCatalog,
     options: &FindPackagesOptions,
 ) -> Result<FindPackagesResult, WingetError> {
@@ -387,7 +465,7 @@ fn run_find(
     Ok(result)
 }
 
-fn collect_matches(
+pub(super) fn collect_matches(
     result: &FindPackagesResult,
 ) -> Result<(bool, Vec<CatalogPackage>), WingetError> {
     let limit_exceeded = check(

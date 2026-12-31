@@ -5,7 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+serde_json = { workspace = true }
 thiserror = { workspace = true }
+uuid = { workspace = true }
 windows-collections = "0.101"
 windows-core = "0.101"
 windows-future = "0.101"

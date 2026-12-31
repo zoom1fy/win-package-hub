@@ -46,6 +46,44 @@ pub enum WingetError {
     #[error("no usable package sources are available (all sources are explicit or require agreement acceptance)")]
     NoUsableSources,
 
+    /// A mutation referenced a source that is not configured in winget.
+    #[error("winget source `{0}` was not found")]
+    SourceNotFound(String),
+
+    /// No package with the requested id was found in the selected catalog(s).
+    #[error("package `{id}` was not found (source: {requested_source:?})")]
+    PackageNotFound {
+        /// Requested package id.
+        id: String,
+        /// Requested source name/id, if any.
+        requested_source: Option<String>,
+    },
+
+    /// The package is not installed, so it cannot be uninstalled or upgraded.
+    #[error("package `{id}` is not installed")]
+    PackageNotInstalled {
+        /// Requested package id.
+        id: String,
+    },
+
+    /// The requested exact package version is not offered by the package.
+    #[error("version `{version}` of package `{id}` is not available")]
+    VersionNotFound {
+        /// Package id.
+        id: String,
+        /// Requested version string.
+        version: String,
+    },
+
+    /// The operation log directory or path could not be prepared.
+    #[error("failed to prepare operation log path `{path}`: {reason}")]
+    LogPath {
+        /// Requested log path.
+        path: String,
+        /// Underlying I/O error description.
+        reason: String,
+    },
+
     /// The dedicated COM worker thread could not be started or has stopped.
     #[error("winget COM worker is unavailable: {0}")]
     WorkerUnavailable(String),
