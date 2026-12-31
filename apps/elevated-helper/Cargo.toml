@@ -3,6 +3,29 @@ name = "wingui-helper"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+build = "build.rs"
+
+[lib]
+name = "wingui_helper"
+path = "src/lib.rs"
+
+[[bin]]
+name = "wingui-helper"
+path = "src/main.rs"
+# The elevated manifest is linked into binary targets; keeping the test
+# harness out of the binary means `cargo test -p wingui-helper` never tries
+# to execute a `requireAdministrator` image. All tests live in the library
+# and in tests/.
+test = false
 
 [dependencies]
+helper-proto = { package = "wingui-helper-proto", path = "../../crates/helper-proto" }
+wingui-platform-win = { path = "../../crates/platform-win" }
+thiserror.workspace = true
+tokio.workspace = true
 
+[build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+uuid.workspace = true

@@ -1,0 +1,4 @@
+// Resource script for wingui-helper.exe: embeds helper.manifest as the
+// application manifest (resource type RT_MANIFEST = 24, id 1).
+#define RT_MANIFEST 24
+1 RT_MANIFEST "helper.manifest"

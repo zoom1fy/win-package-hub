@@ -75,7 +75,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   пакет удалён.
 - **Выход:** подтверждённая стратегия мутаций и конкурентности для провайдера.
 
-### T0.4. Spike протокола helper'а (без UAC) — `[~]`
+### T0.4. Spike протокола helper'а (без UAC) — `[x]`
 - **Зависимости:** T0.1.
 - **Задача:** спроектировать `helper-proto` (ClientMsg/ServerMsg, фрейминг u32+JSON,
   лимит 1 МиБ, handshake с protocol/app_version/nonce), реализовать базовый named pipe
@@ -373,4 +373,5 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 | Дата | Пункт | Результат проверки | Коммит |
 |---|---|---|---|
 | 2026-12-31 | T0.1 | `cargo check --workspace` — ok (placeholders) | fd18305 |
-| 2026-12-31 | T1.1 | `cargo test -p wingui-core` — 34 passed; clippy/fmt ok | см. `feat(core)` |
+| 2026-12-31 | T1.1 | `cargo test -p wingui-core` — 34 passed; clippy/fmt ok | 733724f |
+| 2026-12-31 | T0.4 | proto 29 + platform-win 14 + helper 12 tests passed; clippy/fmt ok; manifest requireAdministrator в exe; UAC-смоук manual (T4.4) | см. `feat(helper)` |
