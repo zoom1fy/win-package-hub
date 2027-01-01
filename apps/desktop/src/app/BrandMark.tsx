@@ -1,7 +1,8 @@
 /**
- * SIGNAL parcel mark: a graphite tile with an isometric cube — lime top facet, warm paper left
- * facet, warm-stone right facet. Matches the application/tray icon (scripts/gen-icons.ps1);
- * drawn inline, no external assets.
+ * SIGNAL parcel mark: a lime tile with a black isometric cube — top #0B0C0E,
+ * left #141619, right #08090B, with the lime tile showing through as seams.
+ * Matches the application/tray icon (scripts/gen-icons.ps1); drawn inline, no
+ * external assets.
  */
 export function BrandMark({ size = 30 }: { size?: number }) {
   return (

@@ -90,15 +90,17 @@ export function toastHelperActionError(error: unknown, action: "stop" | "restart
   toastError(error, t("helper.action.error"));
 }
 
-/** Builds the error toast payload without pushing it (shared with job completion toasts). */
+/**
+ * Builds the error toast payload without pushing it (shared with job completion
+ * toasts). Toasts stay human: mapped title + hint only, never the raw error code or
+ * backend diagnostic (those live in the collapsed technical details of job cards).
+ */
 export function describeErrorToast(error: unknown, fallbackTitle?: string): ToastPayload {
   const info = describeError(error);
   const title = fallbackTitle ?? info.title;
   const parts: string[] = [];
   if (fallbackTitle) parts.push(info.title);
-  const detail = info.hint ?? info.diagnostic;
-  if (detail) parts.push(detail);
-  if (info.code) parts.push(`${t("error.code", { code: info.code })}`);
+  if (info.hint) parts.push(info.hint);
   const description = parts.join(" · ");
   return {
     kind: "error",

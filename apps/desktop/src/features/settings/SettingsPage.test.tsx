@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../lib/ipc";
@@ -58,33 +58,47 @@ describe("SettingsPage", () => {
     );
   });
 
-  it("validates numeric ranges and does not submit invalid history settings", async () => {
+  it("hides diagnostics, history/log retention and log-level sections and shows About", () => {
+    renderWithProviders(<SettingsPage />, { withRouter: false });
+
+    expect(screen.getByText("Установка по умолчанию")).toBeInTheDocument();
+    expect(screen.getByText("Интерфейс")).toBeInTheDocument();
+    expect(screen.getByText("О программе")).toBeInTheDocument();
+    expect(screen.getByText("win-package-hub")).toBeInTheDocument();
+    expect(screen.getByText("Версия 0.1.0")).toBeInTheDocument();
+
+    expect(screen.queryByText("Диагностика")).not.toBeInTheDocument();
+    expect(screen.queryByText("История и логи")).not.toBeInTheDocument();
+    expect(screen.queryByText("Дополнительно")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Хранить историю/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Максимум записей истории")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Уровень логирования")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Автоматически обновлять источники/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /диагностик/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /папку логов/i })).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/WPH_|runtime|PID|схема|логов/i);
+  });
+
+  it("keeps hidden history, advanced and auto-refresh fields untouched when saving", async () => {
     const user = userEvent.setup();
     const updateSpy = vi
       .spyOn(api, "updateSettings")
       .mockImplementation(async (settings) => settings);
-
     renderWithProviders(<SettingsPage />, { withRouter: false });
-
-    const retentionInput = screen.getByLabelText("Хранить историю, дней");
-    fireEvent.change(retentionInput, { target: { value: "0" } });
-
-    expect(screen.getByText("Допустимое значение: от 1 до 3650")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Сохранить изменения" })).toBeDisabled();
-
-    fireEvent.change(retentionInput, { target: { value: "30" } });
-    expect(screen.queryByText("Допустимое значение: от 1 до 3650")).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Тема"), "light");
     const saveButton = screen.getByRole("button", { name: "Сохранить изменения" });
     expect(saveButton).toBeEnabled();
-
     await user.click(saveButton);
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    expect(updateSpy.mock.calls[0]?.[0].history).toEqual({
-      retention_days: 30,
-      max_entries: 10_000,
-      log_retention_days: 30,
+    const saved = updateSpy.mock.calls[0]?.[0];
+    expect(saved).toEqual({
+      ...initialSettings,
+      ui: { ...initialSettings.ui, theme: "light" },
     });
-    expect(updateSpy.mock.calls[0]?.[0].schema_version).toBe(1);
+    expect(saved?.history).toEqual(initialSettings.history);
+    expect(saved?.advanced).toEqual(initialSettings.advanced);
+    expect(saved?.install.auto_refresh_sources).toBe(initialSettings.install.auto_refresh_sources);
+    expect(saved?.schema_version).toBe(1);
   });
 
   it("reverts unsaved edits with 'Отменить изменения'", async () => {

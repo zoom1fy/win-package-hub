@@ -136,7 +136,8 @@ describe("InstallDialog", () => {
       title: "Не удалось запустить установку",
     });
     expect(useUiStore.getState().toasts[0]?.description).toContain("Конфликт с другой операцией");
-    expect(useUiStore.getState().toasts[0]?.description).toContain("conflict");
+    expect(useUiStore.getState().toasts[0]?.description).toMatch(/Дождитесь завершения активной операции/);
+    expect(useUiStore.getState().toasts[0]?.description).not.toContain("conflict");
     expect(onClose).not.toHaveBeenCalled();
   });
 });

@@ -4,10 +4,10 @@
     Generates the SIGNAL application/tray icon set for win-package-hub.
 
 .DESCRIPTION
-    Draws the SIGNAL parcel-cube icon (isometric cube: lime top facet, paper
-    left facet, warm-stone right facet on a graphite tile) with GDI+
-    (System.Drawing) at a large supersampled size, downsamples with high-quality
-    bicubic interpolation and writes:
+    Draws the SIGNAL parcel-cube icon (black isometric cube on a lime tile:
+    tile #D2F46A -> #BBE349, faces #0B0C0E / #141619 / #08090B, lime seams
+    between the faces) with GDI+ (System.Drawing) at a large supersampled
+    size, downsamples with high-quality bicubic interpolation and writes:
       apps/desktop/src-tauri/icons/icon.ico     (16,20,24,32,40,48,64,128,256; PNG frames)
       apps/desktop/src-tauri/icons/icon.png     (512)
       apps/desktop/src-tauri/icons/32x32.png
@@ -37,11 +37,12 @@ if (-not $PreviewPath) {
     $PreviewPath = Join-Path $repoRoot 'docs\screenshots\10-app-icon.png'
 }
 
-$Lime = [System.Drawing.ColorTranslator]::FromHtml('#C8F05A')
-$TileTop = [System.Drawing.ColorTranslator]::FromHtml('#171A1F')
-$TileBottom = [System.Drawing.ColorTranslator]::FromHtml('#090A0C')
-$BorderTop = [System.Drawing.Color]::FromArgb(210, 92, 100, 112)
-$BorderBottom = [System.Drawing.Color]::FromArgb(130, 38, 42, 48)
+$TileTop = [System.Drawing.ColorTranslator]::FromHtml('#D2F46A')
+$TileBottom = [System.Drawing.ColorTranslator]::FromHtml('#BBE349')
+$BorderColor = [System.Drawing.Color]::FromArgb(42, 11, 12, 14)
+$CubeTop = [System.Drawing.ColorTranslator]::FromHtml('#0B0C0E')
+$CubeLeft = [System.Drawing.ColorTranslator]::FromHtml('#141619')
+$CubeRight = [System.Drawing.ColorTranslator]::FromHtml('#08090B')
 
 function New-RoundedRectPath {
     param(
@@ -80,27 +81,24 @@ function New-SignalIconBitmap {
 
     $s = [single]($canvas / 32.0)
 
-    # Graphite rounded tile (0.4 units inset so the border is not clipped).
+    # Lime rounded tile (0.4 units inset so the border is not clipped).
     $tile = New-RoundedRectPath (0.4 * $s) (0.4 * $s) (31.2 * $s) (31.2 * $s) (7.2 * $s)
     $fillRect = New-Object System.Drawing.RectangleF(0, 0, $canvas, $canvas)
     $fillBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
-        $fillRect, $TileTop, $TileBottom, [single]48.0)
+        $fillRect, $TileTop, $TileBottom, [single]90.0)
     $g.FillPath($fillBrush, $tile)
 
-    # Subtle top-to-bottom highlight border.
-    $borderRect = New-Object System.Drawing.RectangleF(0, 0, $canvas, $canvas)
-    $borderBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
-        $borderRect, $BorderTop, $BorderBottom, [single]90.0)
-    $borderPen = New-Object System.Drawing.Pen($borderBrush, [single](0.85 * $s))
+    # Thin dark semi-transparent rim: keeps the tile crisp on paper without glowing.
+    $borderPen = New-Object System.Drawing.Pen($BorderColor, [single](0.7 * $s))
     $borderPen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
     $g.DrawPath($borderPen, $tile)
 
-    # SIGNAL parcel: a clean isometric cube. Lime top facet, warm paper left facet,
-    # warm-stone right facet. Each face is inset slightly toward its centroid so the
-    # thin graphite seams stay crisp at 16-24px. No letters, no extra dots.
-    $paperBrush = New-Object System.Drawing.SolidBrush([System.Drawing.ColorTranslator]::FromHtml('#F2F0E9'))
-    $stoneBrush = New-Object System.Drawing.SolidBrush([System.Drawing.ColorTranslator]::FromHtml('#9A978E'))
-    $limeBrush = New-Object System.Drawing.SolidBrush($Lime)
+    # SIGNAL parcel: a clean black isometric cube. Top #0B0C0E, left #141619,
+    # right #08090B. Each face is inset slightly toward its centroid so the lime
+    # tile shows through as the seams between faces at 16-24px. No letters, no dots.
+    $topBrush = New-Object System.Drawing.SolidBrush($CubeTop)
+    $leftBrush = New-Object System.Drawing.SolidBrush($CubeLeft)
+    $rightBrush = New-Object System.Drawing.SolidBrush($CubeRight)
 
     $topFace = @(
         (New-Object System.Drawing.PointF((16.0 * $s), (4.9 * $s))),
@@ -120,15 +118,14 @@ function New-SignalIconBitmap {
         (New-Object System.Drawing.PointF((26.6 * $s), (21.63 * $s))),
         (New-Object System.Drawing.PointF((16.3 * $s), (26.73 * $s)))
     )
-    $g.FillPolygon($limeBrush, [System.Drawing.PointF[]]$topFace)
-    $g.FillPolygon($paperBrush, [System.Drawing.PointF[]]$leftFace)
-    $g.FillPolygon($stoneBrush, [System.Drawing.PointF[]]$rightFace)
+    $g.FillPolygon($topBrush, [System.Drawing.PointF[]]$topFace)
+    $g.FillPolygon($leftBrush, [System.Drawing.PointF[]]$leftFace)
+    $g.FillPolygon($rightBrush, [System.Drawing.PointF[]]$rightFace)
 
-    $limeBrush.Dispose()
-    $paperBrush.Dispose()
-    $stoneBrush.Dispose()
+    $topBrush.Dispose()
+    $leftBrush.Dispose()
+    $rightBrush.Dispose()
     $borderPen.Dispose()
-    $borderBrush.Dispose()
     $fillBrush.Dispose()
     $tile.Dispose()
     $g.Dispose()
@@ -244,7 +241,7 @@ function New-PreviewBitmap {
     $title = 'win-package-hub'
     $titleSize = $g.MeasureString($title, $titleFont)
     $g.DrawString($title, $titleFont, $titleBrush, [single](($half - $titleSize.Width) / 2), [single]316)
-    $sub = 'app + tray icon'
+    $sub = 'parcel cube'
     $subSize = $g.MeasureString($sub, $small)
     $subBrush = New-Object System.Drawing.SolidBrush($mutedDark)
     $g.DrawString($sub, $small, $subBrush, [single](($half - $subSize.Width) / 2), [single]348)
@@ -275,7 +272,7 @@ function New-PreviewBitmap {
     $f256.Dispose()
     $f256small.Dispose()
 
-    $g.DrawString('parcel cube · graphite #0B0C0E / lime #C8F05A', $small, (New-Object System.Drawing.SolidBrush($mutedLight)), [single]$x0, [single]384)
+    $g.DrawString('parcel cube · lime #C8F05A / black #0B0C0E', $small, (New-Object System.Drawing.SolidBrush($mutedLight)), [single]$x0, [single]384)
 
     $titleBrush.Dispose()
     $subBrush.Dispose()

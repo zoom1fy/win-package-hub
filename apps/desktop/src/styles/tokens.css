@@ -1,38 +1,31 @@
-/* win-package-hub — SIGNAL design tokens.
+/* win-package-hub — SIGNAL 1.1 design tokens ("quieter").
    "Paper & Signal" (light, default) and "Ink & Signal" (dark) are resolved by lib/theme.ts
-   and written to <html data-theme="...">. Every legacy token name is kept so components
-   written against the old palette keep working; SIGNAL additions live next to them. */
-
+   and written to <html data-theme="...">. Flat paper/ink surfaces, hairline borders,
+   lime only as a signal (brand tile, primary button in dark, progress, selection). */
 :root {
   --font-sans: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system,
     "Helvetica Neue", Arial, sans-serif;
   --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui,
     -apple-system, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, "SFMono-Regular", Menlo, monospace;
-
   --radius-sm: 8px;
   --radius-md: 12px;
-  --radius-lg: 18px;
-  --radius-xl: 24px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
   --radius-pill: 999px;
-
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --transition-fast: 140ms var(--ease);
   --transition-base: 180ms var(--ease);
-
   /* Toast status accents are shared by both themes because toasts are always ink-dark. */
   --toast-success: #9be37a;
   --toast-warning: #f3bc55;
   --toast-danger: #ff8a7d;
   --toast-info: #83b8ff;
-
   color-scheme: light;
 }
-
 :root,
 [data-theme="light"] {
   color-scheme: light;
-
   /* Paper — warm paper surfaces, ink, lime used only as a signal. */
   --bg-app: #f2eee5;
   --bg-sidebar: #eae5da;
@@ -40,95 +33,72 @@
   --bg-surface-2: #f5f1e8;
   --bg-surface-hover: #eee9de;
   --bg-elevated: #fffdf8;
-
   --border: #ded7ca;
   --border-strong: #c7bfb0;
-
   --text: #141517;
   --text-secondary: #4f4d47;
-  /* Darkened from the base brief (#6f695e) so muted micro-labels stay >= 4.5:1 on the sidebar. */
+  /* Darkened from the base brief (#6f695e) so muted labels stay >= 4.5:1 on the sidebar. */
   --text-muted: #665f55;
   --text-inverse: #fbf9f4;
-
   --accent: #141517;
   --accent-hover: #2b2c30;
   --accent-active: #000000;
   --accent-contrast: #f8f5ee;
   --accent-soft: #e7e2d6;
   --accent-soft-border: #d6cfbf;
-
   --signal: #c8f05a;
   --signal-ink: #141517;
   --highlight: #c8f05a;
-
   --focus-ring: #141517;
   --focus-soft: rgba(20, 21, 23, 0.16);
-
   --success: #2d7a3e;
   --success-bg: #e6f2e2;
   --success-border: #bfd9b8;
-
   --info: #2b5fbf;
   --info-bg: #e6edf8;
   --info-border: #c2d2ec;
-
   --warning: #8f5e00;
   --warning-bg: #f8eed6;
   --warning-border: #e6d2a4;
-
   --danger: #b3261e;
   --danger-bg: #f9e5e1;
   --danger-border: #ebc0ba;
   --danger-solid: #d33a2c;
   --danger-solid-hover: #b3261e;
   --on-danger: #ffffff;
-
   --neutral: #4f4d47;
   --neutral-bg: #eae5da;
   --neutral-border: #d8d1c4;
-
   --switch-off: #cfc8ba;
   --switch-knob: #ffffff;
   --switch-knob-checked: #f8f5ee;
   --progress-track: #e2ddd2;
   --skeleton-a: #e9e4da;
   --skeleton-b: #f5f1e8;
-
   --overlay: rgba(20, 18, 12, 0.42);
   --shadow-sm: 0 1px 2px rgba(20, 18, 12, 0.05);
-  --shadow-md: 0 8px 24px rgba(20, 18, 12, 0.08), 0 1px 2px rgba(20, 18, 12, 0.04);
-  --shadow-lg: 0 28px 70px rgba(20, 18, 12, 0.2), 0 4px 12px rgba(20, 18, 12, 0.08);
+  --shadow-md: 0 4px 12px rgba(20, 18, 12, 0.07), 0 1px 2px rgba(20, 18, 12, 0.04);
+  --shadow-lg: 0 14px 36px rgba(20, 18, 12, 0.16), 0 2px 6px rgba(20, 18, 12, 0.06);
   --card-shadow: var(--shadow-sm);
-
   --log-bg: #141517;
   --log-text: #e7e3d8;
   --log-border: #2a2c30;
   --log-muted: #a7a296;
-
-  --dot: rgba(20, 21, 23, 0.1);
-  --glow: rgba(255, 170, 110, 0.2);
-
   --sidebar-active-bg: #fcfaf5;
   --sidebar-active-text: #141517;
-  --sidebar-active-bar: #c8f05a;
-  --sidebar-active-bar-edge: rgba(20, 21, 23, 0.18);
-  --sidebar-active-border: rgba(20, 21, 23, 0.1);
-
-  --brand-shadow: 0 1px 2px rgba(20, 18, 12, 0.14);
-  --brand-signal: #c8f05a;
-
+  --sidebar-active-border: rgba(20, 21, 23, 0.12);
+  --brand-shadow:
+    0 0 0 1px rgba(11, 12, 14, 0.1),
+    0 1px 2px rgba(20, 18, 12, 0.16);
   --toast-bg: #141517;
   --toast-text: #f7f4ed;
   --toast-muted: #bdb8ac;
   --toast-border: #2c2d31;
   --toast-hover: rgba(255, 255, 255, 0.1);
-
-  --dock-bg: rgba(255, 253, 248, 0.88);
+  --dock-bg: rgba(255, 253, 248, 0.92);
 }
-
 [data-theme="dark"] {
   color-scheme: dark;
-
   /* Ink — deep graphite surfaces, warm white text, volt lime as the signal. */
   --bg-app: #0b0c0e;
   --bg-sidebar: #0e1012;
@@ -136,87 +106,66 @@
   --bg-surface-2: #191b1f;
   --bg-surface-hover: #1f2227;
   --bg-elevated: #17191d;
-
   --border: #25282e;
   --border-strong: #383c45;
-
   --text: #f2f0e9;
   --text-secondary: #aeaba2;
   --text-muted: #8c8980;
   --text-inverse: #0b0c0e;
-
   --accent: #c8f05a;
   --accent-hover: #d6fa72;
   --accent-active: #b2da45;
   --accent-contrast: #0b0c0e;
   --accent-soft: #1d2414;
   --accent-soft-border: rgba(200, 240, 90, 0.2);
-
   --signal: #c8f05a;
   --signal-ink: #0b0c0e;
   --highlight: #c8f05a;
-
   --focus-ring: #c8f05a;
   --focus-soft: rgba(200, 240, 90, 0.2);
-
   --success: #9be37a;
   --success-bg: #142116;
   --success-border: #28432a;
-
   --info: #83b8ff;
   --info-bg: #111d2e;
   --info-border: #223a5c;
-
   --warning: #f3bc55;
   --warning-bg: #251d0e;
   --warning-border: #4a3a1a;
-
   --danger: #ff7c6e;
   --danger-bg: #2a1513;
   --danger-border: #56251f;
   --danger-solid: #ff7c6e;
   --danger-solid-hover: #ff9388;
   --on-danger: #1a0908;
-
   --neutral: #aeaba2;
   --neutral-bg: #1d1f23;
   --neutral-border: #30343b;
-
   --switch-off: #33373e;
   --switch-knob: #f2f0e9;
   --switch-knob-checked: #0b0c0e;
   --progress-track: #24272d;
   --skeleton-a: #1b1e22;
   --skeleton-b: #23262c;
-
   --overlay: rgba(2, 3, 5, 0.66);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.45);
-  --shadow-lg: 0 32px 80px rgba(0, 0, 0, 0.62);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 18px 44px rgba(0, 0, 0, 0.55);
   --card-shadow: none;
-
   --log-bg: #07080a;
   --log-text: #d8d5cc;
   --log-border: #1c1f23;
   --log-muted: #908d84;
-
-  --dot: rgba(242, 240, 233, 0.07);
-  --glow: rgba(200, 240, 90, 0.1);
-
-  --sidebar-active-bg: #171a14;
+  --sidebar-active-bg: #1b1e23;
   --sidebar-active-text: #f2f0e9;
-  --sidebar-active-bar: #c8f05a;
-  --sidebar-active-bar-edge: transparent;
-  --sidebar-active-border: rgba(200, 240, 90, 0.16);
-
-  --brand-shadow: 0 0 18px rgba(200, 240, 90, 0.16);
-  --brand-signal: #0b0c0e;
-
+  --sidebar-active-border: rgba(255, 255, 255, 0.08);
+  --brand-shadow:
+    0 0 0 1px rgba(11, 12, 14, 0.4),
+    0 1px 2px rgba(0, 0, 0, 0.4);
   --toast-bg: #1a1d21;
   --toast-text: #f2f0e9;
   --toast-muted: #b4b1a8;
   --toast-border: #33373f;
   --toast-hover: rgba(255, 255, 255, 0.08);
-
-  --dock-bg: rgba(23, 25, 29, 0.88);
+  --dock-bg: rgba(23, 25, 29, 0.92);
 }

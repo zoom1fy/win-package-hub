@@ -119,7 +119,7 @@ describe("AppLayout sidebar", () => {
     expect(container.querySelector(".helper-indicator")).toBeNull();
   });
 
-  it("shows the active helper indicator with version, winget and pid in the tooltip", () => {
+  it("shows the active helper indicator with a human tooltip and no versions or pid", () => {
     useSessionStore.getState().hydrateFromSnapshot(
       makeSnapshot({
         seq: 1,
@@ -135,13 +135,14 @@ describe("AppLayout sidebar", () => {
     vi.spyOn(api, "listInstalled").mockResolvedValue([]);
     renderLayout();
 
-    const link = screen.getByRole("link", { name: /Помощник активен/ });
+    const link = screen.getByRole("link", { name: /Помощник готов/ });
     expect(link).toHaveAttribute("href", "/sources");
     expect(link).toHaveAttribute(
       "title",
-      "Версия помощника: 0.1.0 · Версия winget: 1.30.320 · PID: 4242",
+      "Помощник повышения прав запущен и готов к операциям с правами администратора.",
     );
-    expect(within(link).getByText("0.1.0")).toBeInTheDocument();
+    expect(link.getAttribute("title")).not.toMatch(/PID|winget|0\.1\.0/);
+    expect(within(link).queryByText("0.1.0")).not.toBeInTheDocument();
     // The provider card is still rendered alongside the helper row.
     expect(screen.getByRole("link", { name: "Провайдер: Fake Provider — Готов" })).toBeInTheDocument();
   });
@@ -153,7 +154,7 @@ describe("AppLayout sidebar", () => {
     vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
     vi.spyOn(api, "listInstalled").mockResolvedValue([]);
     const first = renderLayout();
-    const starting = screen.getByRole("link", { name: /Запуск помощника \(UAC\)/ });
+    const starting = screen.getByRole("link", { name: /Запуск помощника…/ });
     expect(starting).toHaveAttribute("href", "/sources");
     expect(starting.querySelector(".spinner")).not.toBeNull();
     first.unmount();
@@ -171,8 +172,12 @@ describe("AppLayout sidebar", () => {
     renderLayout();
     const unavailable = screen.getByRole("link", { name: /Помощник недоступен/ });
     expect(unavailable).toHaveAttribute("href", "/sources");
-    expect(unavailable).toHaveAttribute("title", "win-package-hub-helper.exe not found");
-    expect(within(unavailable).getByText("helper_not_found")).toBeInTheDocument();
+    expect(unavailable).toHaveAttribute(
+      "title",
+      "win-package-hub-helper.exe не найден рядом с приложением. Пересоберите или переустановите win-package-hub.",
+    );
+    expect(unavailable.textContent).not.toContain("helper_not_found");
+    expect(unavailable).not.toHaveTextContent("helper_not_found");
     expect(unavailable.querySelector(".helper-indicator__icon")).not.toBeNull();
   });
 
@@ -206,7 +211,7 @@ describe("AppLayout sidebar", () => {
     expect(progress.className).toContain("progress--warning");
   });
 
-  it("renders the SIGNAL brand mark, tagline and workspace section label", () => {
+  it("renders the SIGNAL brand mark and tagline without a section label", () => {
     useSessionStore.getState().hydrateFromSnapshot(makeSnapshot({ seq: 1 }));
     vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
     vi.spyOn(api, "listInstalled").mockResolvedValue([]);
@@ -215,13 +220,14 @@ describe("AppLayout sidebar", () => {
     const brand = container.querySelector<HTMLElement>(".sidebar__brand");
     expect(brand).not.toBeNull();
     expect(brand).toHaveTextContent("win-package-hub");
-    expect(brand).toHaveTextContent("консоль пакетов");
-    expect(screen.getByText("Рабочее пространство")).toBeInTheDocument();
+    expect(brand).toHaveTextContent("менеджер пакетов");
+    expect(container.querySelector(".sidebar__section-label")).toBeNull();
+    expect(screen.queryByText("Рабочее пространство")).not.toBeInTheDocument();
 
     const mark = brand?.querySelector(".brand-mark");
     expect(mark).not.toBeNull();
     expect(mark?.querySelector("svg.brand-mark__svg")).not.toBeNull();
-    // SIGNAL parcel mark: three facets of the isometric cube (lime top, paper left, stone right).
+    // SIGNAL parcel mark: three facets of the isometric cube (black cube on a lime tile).
     expect(mark?.querySelector(".brand-mark__top")).not.toBeNull();
     expect(mark?.querySelector(".brand-mark__left")).not.toBeNull();
     expect(mark?.querySelector(".brand-mark__right")).not.toBeNull();
@@ -251,8 +257,9 @@ describe("AppLayout sidebar", () => {
     const providerLink = screen.getByRole("link", { name: "Провайдер: fake — Недоступен" });
     expect(providerLink).toHaveAttribute(
       "title",
-      "fake: App Installer (winget) не установлен или не зарегистрирован. — COM server is not registered",
+      "fake: App Installer (winget) не установлен или не зарегистрирован. — Установите или обновите App Installer из Microsoft Store и нажмите «Проверить снова».",
     );
+    expect(providerLink.getAttribute("title")).not.toContain("COM server is not registered");
     expect(within(providerLink).getByText("Недоступен")).toBeInTheDocument();
     // No active jobs → no job dock.
     expect(screen.queryByRole("button", { name: "Открыть" })).not.toBeInTheDocument();

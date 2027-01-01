@@ -471,7 +471,8 @@ describe("useAppBootstrap completion toasts", () => {
       kind: "error",
       title: "Не удалось выполнить: Удаление 7zip.7zip",
     });
-    expect(failedToast?.description).toContain("Код: installer_failed");
+    expect(failedToast?.description).toContain("Подробности — в логе задачи.");
+    expect(failedToast?.description).not.toContain("installer_failed");
 
     // running → cancelled → info toast.
     send(

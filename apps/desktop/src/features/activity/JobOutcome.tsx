@@ -4,24 +4,65 @@ import { Icon } from "../../components/Icon";
 import { describeError } from "../../lib/errors";
 import { useT } from "../../lib/i18n";
 
-/** Structured error block of a failed/interrupted job (code mapped to Russian text). */
-export function JobErrorBlock({ error, note }: { error: JobErrorDto; note?: string | null }) {
+function formatErrorDetails(details: unknown): string | null {
+  if (details == null) return null;
+  if (typeof details === "string") return details.trim() || null;
+  try {
+    return JSON.stringify(details, null, 2);
+  } catch {
+    return String(details);
+  }
+}
+
+/**
+ * Structured error block of a failed/interrupted job: human title, hint and note first.
+ * Raw error code, diagnostic message and provider details live in a collapsed
+ * "Технические подробности" section (only for failed jobs).
+ */
+export function JobErrorBlock({
+  error,
+  note,
+  showTechnical = true,
+}: {
+  error: JobErrorDto;
+  note?: string | null;
+  showTechnical?: boolean;
+}) {
   const t = useT();
   const info = describeError(error);
+  const detailsText = formatErrorDetails(error.details);
+  const hasTechnical = Boolean(info.code || info.diagnostic || detailsText);
   return (
     <div className="job-error" role="alert">
       <Icon name="alert-triangle" size={17} className="job-error__icon" />
       <div className="job-error__body">
-        <div className="job-error__heading">
-          <span className="job-error__title">{info.title}</span>
-          {info.code ? <code className="code-chip">{info.code}</code> : null}
-        </div>
+        <div className="job-error__title">{info.title}</div>
         {info.hint ? <div className="job-error__hint">{info.hint}</div> : null}
         {note ? <div className="job-error__note">{note}</div> : null}
-        {info.diagnostic ? (
-          <div className="job-error__diagnostic" title={t("error.diagnostic")}>
-            {info.diagnostic}
-          </div>
+        {showTechnical && hasTechnical ? (
+          <details className="tech-details job-tech">
+            <summary>{t("activity.job.technicalDetails")}</summary>
+            <div className="tech-details__body">
+              {info.code ? (
+                <div className="tech-details__row">
+                  <span className="tech-details__label">{t("activity.job.errorCode")}</span>
+                  <code className="tech-details__value">{info.code}</code>
+                </div>
+              ) : null}
+              {info.diagnostic ? (
+                <div className="tech-details__row">
+                  <span className="tech-details__label">{t("error.diagnostic")}</span>
+                  <code className="tech-details__value">{info.diagnostic}</code>
+                </div>
+              ) : null}
+              {detailsText ? (
+                <div className="tech-details__row">
+                  <span className="tech-details__label">{t("activity.job.errorDetails")}</span>
+                  <pre className="tech-details__value">{detailsText}</pre>
+                </div>
+              ) : null}
+            </div>
+          </details>
         ) : null}
       </div>
     </div>

@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { HelperStateDto, ProviderSnapshotDto } from "../../bindings";
+import { describeHelperCode } from "../../lib/errors";
 import { api } from "../../lib/ipc";
 import { useSessionStore } from "../../stores/session";
 import { useUiStore } from "../../stores/ui";
@@ -32,13 +33,13 @@ describe("Sources helper card", () => {
     renderWithProviders(<SourcesPage />);
 
     const card = screen.getByRole("article", { name: "Помощник повышения прав" });
-    expect(within(card).getByText("Не запущен")).toBeInTheDocument();
-    expect(within(card).getByText(/Помощник не запущен/)).toBeInTheDocument();
+    expect(within(card).getByText("Помощник не запущен", { selector: ".badge" })).toBeInTheDocument();
+    expect(within(card).getByText(/Он запустится автоматически/)).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: "Остановить" })).toBeDisabled();
     expect(within(card).getByRole("button", { name: "Перезапустить" })).toBeDisabled();
     // The provider card and its status check button remain on the page.
     expect(screen.getByRole("article", { name: "Fake Provider" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Проверить статус" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Проверить состояние" })).toBeInTheDocument();
   });
 
   it("renders the starting state with a spinner and disabled actions", () => {
@@ -46,14 +47,14 @@ describe("Sources helper card", () => {
     renderWithProviders(<HelperCard />, { withRouter: false });
 
     const card = screen.getByRole("article", { name: "Помощник повышения прав" });
-    expect(within(card).getByText("Запуск…")).toBeInTheDocument();
+    expect(within(card).getByText("Запуск помощника…")).toBeInTheDocument();
     expect(within(card).getByText(/Подтвердите запрос контроля учётных записей/)).toBeInTheDocument();
     expect(card.querySelector(".provider-card-lg__identity .status-dot--pulse")).not.toBeNull();
     expect(within(card).getByRole("button", { name: "Остановить" })).toBeDisabled();
     expect(within(card).getByRole("button", { name: "Перезапустить" })).toBeDisabled();
   });
 
-  it("renders the active state with versions, pid and working stop/restart actions", async () => {
+  it("renders the active state with a human hint and working stop/restart actions (no versions or pid)", async () => {
     const user = userEvent.setup();
     hydrateHelper({
       state: "active",
@@ -65,10 +66,15 @@ describe("Sources helper card", () => {
 
     renderWithProviders(<HelperCard />, { withRouter: false });
     const card = screen.getByRole("article", { name: "Помощник повышения прав" });
-    expect(within(card).getByText("Активен")).toBeInTheDocument();
-    expect(within(card).getByText("0.1.0")).toBeInTheDocument();
-    expect(within(card).getByText("1.30.320")).toBeInTheDocument();
-    expect(within(card).getByText("4242")).toBeInTheDocument();
+    expect(within(card).getByText("Помощник готов")).toBeInTheDocument();
+    expect(
+      within(card).getByText("Помощник запущен и готов выполнять операции с правами администратора."),
+    ).toBeInTheDocument();
+    // Raw helper/winget versions and PID stay out of the user-facing UI.
+    expect(card.textContent).not.toContain("0.1.0");
+    expect(card.textContent).not.toContain("1.30.320");
+    expect(card.textContent).not.toContain("4242");
+    expect(card.textContent).not.toContain("win-package-hub-helper");
 
     const stopButton = within(card).getByRole("button", { name: "Остановить" });
     const restartButton = within(card).getByRole("button", { name: "Перезапустить" });
@@ -86,7 +92,7 @@ describe("Sources helper card", () => {
     });
     // State from the response (inactive) disables the actions.
     expect(within(card).getByRole("button", { name: "Остановить" })).toBeDisabled();
-    expect(within(card).getByText("Не запущен")).toBeInTheDocument();
+    expect(within(card).getByText("Помощник не запущен")).toBeInTheDocument();
   });
 
   it("restarts the helper and shows a toast", async () => {
@@ -107,7 +113,7 @@ describe("Sources helper card", () => {
     });
   });
 
-  it("renders unavailable code, message and a localized hint", () => {
+  it("renders the unavailable state with a human explanation and no raw code or message", () => {
     hydrateHelper({
       state: "unavailable",
       code: "helper_not_found",
@@ -116,18 +122,19 @@ describe("Sources helper card", () => {
     renderWithProviders(<HelperCard />, { withRouter: false });
 
     const card = screen.getByRole("article", { name: "Помощник повышения прав" });
-    expect(within(card).getByText("Недоступен")).toBeInTheDocument();
-    expect(within(card).getByText("helper_not_found")).toBeInTheDocument();
+    expect(within(card).getByText("Помощник недоступен")).toBeInTheDocument();
+    expect(within(card).getByText("Помощник повышения прав не найден")).toBeInTheDocument();
     expect(
-      within(card).getByText("win-package-hub-helper.exe was not found next to win-package-hub.exe"),
+      within(card).getByText(/win-package-hub-helper\.exe не найден рядом с приложением/),
     ).toBeInTheDocument();
-    expect(within(card).getByText(/win-package-hub-helper\.exe не найден рядом с приложением/)).toBeInTheDocument();
+    expect(card.textContent).not.toContain("helper_not_found");
+    expect(card.textContent).not.toContain("was not found next to");
     // Unavailable is actionable: the helper may still be alive (e.g. uac_declined / lost).
     expect(within(card).getByRole("button", { name: "Остановить" })).toBeEnabled();
     expect(within(card).getByRole("button", { name: "Перезапустить" })).toBeEnabled();
   });
 
-  it("renders every helper unavailable code with a Russian explanation", () => {
+  it("renders every helper unavailable code with a Russian explanation and no raw code", () => {
     for (const code of [
       "helper_uac_declined",
       "helper_not_found",
@@ -144,9 +151,11 @@ describe("Sources helper card", () => {
       hydrateHelper({ state: "unavailable", code, message: `diagnostic for ${code}` });
       const view = renderWithProviders(<HelperCard />, { withRouter: false });
       const card = screen.getByRole("article", { name: "Помощник повышения прав" });
-      expect(within(card).getByText(code)).toBeInTheDocument();
-      expect(within(card).getByText(`diagnostic for ${code}`)).toBeInTheDocument();
-      expect(card.textContent).toMatch(/[А-Яа-яЁё]/);
+      const info = describeHelperCode(code);
+      expect(within(card).getByText(info.title)).toBeInTheDocument();
+      expect(card.textContent).toContain(info.hint);
+      expect(card.textContent).not.toContain(code);
+      expect(card.textContent).not.toContain(`diagnostic for ${code}`);
       expect(card.textContent).not.toContain("Помощник недоступен —");
       view.unmount();
     }
@@ -187,7 +196,7 @@ describe("Sources helper card", () => {
     );
   });
 
-  it("maps other helper action failures through describeError", async () => {
+  it("maps other helper action failures through describeError without raw codes", async () => {
     const user = userEvent.setup();
     hydrateHelper({ state: "unavailable", code: "helper_lost", message: "pipe closed" });
     vi.spyOn(api, "helperStop").mockRejectedValue({
@@ -206,8 +215,9 @@ describe("Sources helper card", () => {
       }),
     );
     const toast = useUiStore.getState().toasts.at(-1);
-    expect(toast?.description).toContain("ipc_failure");
-    expect(toast?.description).toMatch(/Не удалось вызвать команду приложения/);
+    expect(toast?.description).toContain("Не удалось вызвать команду приложения");
+    expect(toast?.description).toMatch(/Проверьте, что приложение запущено/);
+    expect(toast?.description).not.toContain("ipc_failure");
   });
 });
 
@@ -218,7 +228,7 @@ describe("SourcesPage source list", () => {
     );
   }
 
-  it("renders the configured sources with name, id, type, argument and explicit badge", async () => {
+  it("renders the configured sources in human form with descriptions and an explicit badge", async () => {
     const spy = vi.spyOn(api, "listSources").mockResolvedValue([
       makeSource({
         id: "winget",
@@ -241,6 +251,13 @@ describe("SourcesPage source list", () => {
         argument: "https://cdn.winget.microsoft.com/fonts",
         explicit: true,
       }),
+      makeSource({
+        id: "corp",
+        name: "corp",
+        type: "Microsoft.PreIndexed.Package",
+        argument: null,
+        explicit: false,
+      }),
     ]);
     hydrateProvider();
     renderWithProviders(<SourcesPage />);
@@ -248,32 +265,43 @@ describe("SourcesPage source list", () => {
     const panel = screen.getByRole("region", { name: "Источники провайдера" });
     const rows = await within(panel).findAllByRole("listitem");
     expect(spy).toHaveBeenCalledWith("winget");
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
 
     expect(rows[0]).toHaveTextContent("winget");
-    expect(rows[0]).toHaveTextContent("Microsoft.PreIndexed.Package");
-    expect(rows[0]).toHaveTextContent("https://cdn.winget.microsoft.com/cache");
+    expect(rows[0]).toHaveTextContent("Основной каталог winget");
     expect(within(rows[0]).queryByText("Пользовательский")).not.toBeInTheDocument();
 
     expect(rows[1]).toHaveTextContent("msstore");
-    expect(rows[1]).toHaveTextContent("Microsoft.Store");
-    expect(rows[1]).not.toHaveTextContent("Аргумент");
+    expect(rows[1]).toHaveTextContent("Магазин Microsoft Store");
 
     expect(rows[2]).toHaveTextContent("winget-font");
+    expect(rows[2]).toHaveTextContent("Каталог шрифтов winget");
     expect(within(rows[2]).getByText("Пользовательский")).toBeInTheDocument();
-    expect(rows[2]).toHaveTextContent("https://cdn.winget.microsoft.com/fonts");
 
-    // Provider card, capabilities and helper card remain on the page; the old placeholder
-    // banner is replaced by a short note about future source management.
-    expect(screen.getByRole("article", { name: "Windows Package Manager" })).toBeInTheDocument();
-    expect(screen.getByText("Возможности провайдера")).toBeInTheDocument();
-    expect(screen.getByRole("article", { name: "Помощник повышения прав" })).toBeInTheDocument();
+    expect(rows[3]).toHaveTextContent("corp");
+    expect(rows[3]).toHaveTextContent("Источник пакетов");
+
+    // Raw source fields (id/type/argument), capabilities grid and the roadmap banner are gone.
+    for (const row of rows) {
+      expect(row.textContent).not.toContain("Microsoft.PreIndexed.Package");
+      expect(row.textContent).not.toContain("Microsoft.Store");
+      expect(row.textContent).not.toContain("https://cdn.winget.microsoft.com");
+      expect(row.textContent).not.toContain("Аргумент");
+    }
+    expect(screen.queryByText("Возможности провайдера")).not.toBeInTheDocument();
+    expect(screen.queryByText("CLI доступен")).not.toBeInTheDocument();
     expect(
-      screen.getByText(
-        "Добавление, удаление и обновление источников, а также принятие соглашений появятся в следующих версиях.",
-      ),
-    ).toBeInTheDocument();
+      screen.queryByText(/появятся в следующих версиях/),
+    ).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Добавить источник/ })).not.toBeInTheDocument();
+
+    // Provider card (name, badge, version, check button) and helper card remain.
+    const providerCard = screen.getByRole("article", { name: "Windows Package Manager" });
+    expect(within(providerCard).getByText("Готов")).toBeInTheDocument();
+    expect(within(providerCard).getByText("версия 1.30.320")).toBeInTheDocument();
+    expect(within(providerCard).getByRole("button", { name: "Проверить состояние" })).toBeInTheDocument();
+    expect(within(providerCard).queryByText("winget")).not.toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Помощник повышения прав" })).toBeInTheDocument();
   });
 
   it("shows a skeleton while sources are loading", () => {
@@ -304,13 +332,23 @@ describe("SourcesPage source list", () => {
 
     const panel = screen.getByRole("region", { name: "Источники провайдера" });
     expect(await within(panel).findByText("Не удалось загрузить источники")).toBeInTheDocument();
-    expect(within(panel).getByText("COM catalog is unavailable")).toBeInTheDocument();
-    expect(within(panel).getByText("unavailable")).toBeInTheDocument();
+    expect(within(panel).getByText("Провайдер недоступен")).toBeInTheDocument();
+    expect(
+      within(panel).getByText(/Проверьте статус провайдера на странице «Источники»/),
+    ).toBeInTheDocument();
+    // Raw code and diagnostic live only in the collapsed technical details.
+    const tech = panel.querySelector("details.tech-details") as HTMLElement | null;
+    expect(tech).not.toBeNull();
+    expect(tech).not.toHaveAttribute("open");
+    expect(within(tech as HTMLElement).getByText("unavailable")).toBeInTheDocument();
+    expect(within(tech as HTMLElement).getByText("COM catalog is unavailable")).toBeInTheDocument();
+    expect(panel.querySelector(".code-chip")).toBeNull();
 
     await user.click(within(panel).getByRole("button", { name: "Повторить" }));
     await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
     expect(await within(panel).findAllByRole("listitem")).toHaveLength(1);
-    expect(within(panel).getByText("Microsoft.PreIndexed.Package")).toBeInTheDocument();
+    expect(within(panel).getByText("Основной каталог winget")).toBeInTheDocument();
+    expect(within(panel).queryByText("Microsoft.PreIndexed.Package")).not.toBeInTheDocument();
   });
 
   it("shows an empty state when the provider reports no sources", async () => {
@@ -340,5 +378,34 @@ describe("SourcesPage source list", () => {
       within(panel).getByText("Список источников недоступен, пока провайдер не готов."),
     ).toBeInTheDocument();
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("explains an unavailable provider with a human reason and hint, without raw codes", () => {
+    vi.spyOn(api, "listSources").mockResolvedValue([]);
+    hydrateProvider(
+      makeProvider({
+        id: "winget",
+        status: {
+          state: "unavailable",
+          reason: "app_installer_missing",
+          details: "COM server is not registered",
+        },
+      }),
+    );
+    renderWithProviders(<SourcesPage />);
+
+    const card = screen.getByRole("article", { name: "winget" });
+    expect(within(card).getByText("Недоступен")).toBeInTheDocument();
+    expect(
+      within(card).getByText("App Installer (winget) не установлен или не зарегистрирован."),
+    ).toBeInTheDocument();
+    expect(
+      within(card).getByText(
+        "Установите или обновите App Installer из Microsoft Store и нажмите «Проверить снова».",
+      ),
+    ).toBeInTheDocument();
+    expect(card.textContent).not.toContain("app_installer_missing");
+    expect(card.textContent).not.toContain("COM server is not registered");
+    expect(within(card).getByRole("button", { name: "Проверить состояние" })).toBeInTheDocument();
   });
 });

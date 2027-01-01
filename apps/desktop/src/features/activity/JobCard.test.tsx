@@ -36,9 +36,17 @@ describe("JobCard", () => {
 
     const alert = screen.getByRole("alert");
     expect(within(alert).getByText("Не удалось загрузить установщик")).toBeInTheDocument();
-    expect(within(alert).getByText("download_failed")).toBeInTheDocument();
-    expect(within(alert).getByText("HTTP 503 while downloading installer")).toBeInTheDocument();
     expect(within(alert).getByText(/Проверьте подключение к сети/)).toBeInTheDocument();
+    // Raw code and diagnostic live only in the collapsed technical details.
+    expect(alert.querySelector(".code-chip")).toBeNull();
+    const tech = alert.querySelector("details.tech-details") as HTMLElement | null;
+    expect(tech).not.toBeNull();
+    expect(tech).not.toHaveAttribute("open");
+    expect(within(tech as HTMLElement).getByText("Технические подробности")).toBeInTheDocument();
+    expect(within(tech as HTMLElement).getByText("download_failed")).toBeInTheDocument();
+    expect(
+      within(tech as HTMLElement).getByText("HTTP 503 while downloading installer"),
+    ).toBeInTheDocument();
 
     // Terminal jobs cannot be cancelled; retryable ones offer "Повторить".
     expect(screen.queryByRole("button", { name: "Отменить" })).not.toBeInTheDocument();
@@ -197,8 +205,10 @@ describe("JobCard", () => {
     await waitFor(() =>
       expect(useUiStore.getState().toasts.at(-1)).toMatchObject({ kind: "error" }),
     );
-    expect(useUiStore.getState().toasts.at(-1)?.description).toContain("conflict");
-    expect(useUiStore.getState().toasts.at(-1)?.description).toMatch(/Конфликт/);
+    const description = useUiStore.getState().toasts.at(-1)?.description ?? "";
+    expect(description).toMatch(/Конфликт с другой операцией/);
+    expect(description).toMatch(/Дождитесь завершения активной операции/);
+    expect(description).not.toContain("conflict");
   });
 
   it("does not offer an elevated retry when a job without target fails with requires_elevation", () => {
@@ -311,9 +321,11 @@ describe("JobCard", () => {
 
     const alert = screen.getByRole("alert");
     expect(within(alert).getByText("Задача прервана")).toBeInTheDocument();
-    expect(within(alert).getByText("interrupted.helper_lost")).toBeInTheDocument();
     expect(within(alert).getByText(/Связь с помощником .*повышенными правами потеряна/)).toBeInTheDocument();
     expect(within(alert).getByText("Операция могла прерваться — проверьте установленные пакеты.")).toBeInTheDocument();
+    // Interrupted jobs stay human-only: no raw code and no technical details block.
+    expect(alert.textContent).not.toContain("interrupted.helper_lost");
+    expect(alert.querySelector("details.tech-details")).toBeNull();
     expect(screen.queryByRole("button", { name: "Повторить" })).not.toBeInTheDocument();
     expect(screen.getByText("Прервано")).toBeInTheDocument();
 
@@ -367,31 +379,50 @@ describe("JobCard", () => {
     );
   });
 
-  it("opens the log panel on demand and loads the log tail via get_job_log", async () => {
-    const user = userEvent.setup();
+  it("shows the outcome for a succeeded job without a log button or technical details", () => {
     const job = makeJob({
       id: "job-done",
       state: "succeeded",
       revision: 5,
+      started_at: "2026-12-31T10:00:00Z",
+      finished_at: "2026-12-31T10:00:05Z",
       outcome: { installed_version: "2.47.1", reboot_required: false, already_satisfied: false },
+    });
+    renderWithProviders(<JobCard job={job} showDetails />, { withRouter: false });
+
+    expect(screen.getByText(/Установленная версия: 2\.47\.1/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Лог/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Статус")).toBeInTheDocument();
+    expect(screen.getByText("Начата")).toBeInTheDocument();
+    expect(screen.getByText("Длительность")).toBeInTheDocument();
+    expect(screen.queryByText(/Идентификатор задачи/)).not.toBeInTheDocument();
+  });
+
+  it("opens the log panel on demand for an unsuccessful job and loads the log tail", async () => {
+    const user = userEvent.setup();
+    const job = makeJob({
+      id: "job-failed-log",
+      state: "failed",
+      revision: 5,
+      error: { code: "installer_failed", message: "msi exited 1603", retryable: false },
     });
     const logSpy = vi
       .spyOn(api, "getJobLog")
       .mockResolvedValue("Installing Git.Git...\nDone\n");
 
-    renderWithProviders(<JobCard job={job} showDetails />, { withRouter: false });
+    renderWithProviders(<JobCard job={job} />, { withRouter: false });
 
-    expect(screen.getByText(/Установленная версия: 2\.47\.1/)).toBeInTheDocument();
     expect(screen.queryByText("Installing Git.Git...\nDone\n")).not.toBeInTheDocument();
     expect(logSpy).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole("button", { name: "Открыть лог" }));
+    await user.click(screen.getByRole("button", { name: "Лог" }));
 
-    await waitFor(() => expect(logSpy).toHaveBeenCalledWith("job-done", 32768));
+    await waitFor(() => expect(logSpy).toHaveBeenCalledWith("job-failed-log", 32768));
     expect(await screen.findByText(/Installing Git\.Git\.\.\./)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Скрыть лог" })).toBeInTheDocument();
+    const hide = screen.getByRole("button", { name: "Скрыть" });
+    expect(hide).toHaveAttribute("aria-expanded", "true");
 
-    await user.click(screen.getByRole("button", { name: "Скрыть лог" }));
+    await user.click(hide);
     await waitFor(() =>
       expect(screen.queryByText(/Installing Git\.Git\.\.\./)).not.toBeInTheDocument(),
     );

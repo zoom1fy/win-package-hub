@@ -1,15 +1,14 @@
 import { useState } from "react";
-import type { CapabilitiesDto, ProviderSnapshotDto, SourceInfoDto } from "../../bindings";
+import type { ProviderSnapshotDto, SourceInfoDto } from "../../bindings";
 import { Badge, StatusDot, type BadgeTone } from "../../components/Badge";
 import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorState } from "../../components/ErrorState";
-import { Icon } from "../../components/Icon";
 import { PageHeader } from "../../components/PageHeader";
 import { SkeletonList } from "../../components/Skeleton";
 import { describeProviderReason, describeProviderReasonHint } from "../../lib/errors";
 import { settle, toastError, toastSuccess } from "../../lib/feedback";
-import { useT, type Translator } from "../../lib/i18n";
+import { useT, type MessageKey } from "../../lib/i18n";
 import { useRefreshProviderStatusMutation } from "../../lib/mutations";
 import { isCatalogUsable, useSources } from "../../lib/queries";
 import {
@@ -21,17 +20,19 @@ import {
 } from "../../stores/session";
 import { HelperCard } from "./HelperCard";
 
-const CAPABILITY_KEYS: ReadonlyArray<{ key: keyof CapabilitiesDto; labelKey: Parameters<Translator>[0] }> = [
-  { key: "search", labelKey: "sources.cap.search" },
-  { key: "details", labelKey: "sources.cap.details" },
-  { key: "install", labelKey: "sources.cap.install" },
-  { key: "uninstall", labelKey: "sources.cap.uninstall" },
-  { key: "upgrade", labelKey: "sources.cap.upgrade" },
-  { key: "pinning", labelKey: "sources.cap.pinning" },
-  { key: "export_import", labelKey: "sources.cap.export_import" },
-  { key: "source_management", labelKey: "sources.cap.source_management" },
-  { key: "rich_progress", labelKey: "sources.cap.rich_progress" },
-];
+const SOURCE_DESCRIPTIONS: Record<string, MessageKey> = {
+  msstore: "sources.desc.msstore",
+  winget: "sources.desc.winget",
+  "winget-font": "sources.desc.wingetFont",
+};
+
+function sourceDescriptionKey(source: SourceInfoDto): MessageKey {
+  return (
+    SOURCE_DESCRIPTIONS[source.name] ??
+    SOURCE_DESCRIPTIONS[source.id] ??
+    "sources.desc.default"
+  );
+}
 
 function statusTone(provider: ProviderSnapshotDto): BadgeTone {
   switch (provider.status.state) {
@@ -59,10 +60,8 @@ function ProviderCard({
   const status = provider.status;
   const name = providerDisplayName(provider);
   const version = providerVersion(provider);
-  const reasonHint =
-    status.state === "degraded" || status.state === "unavailable"
-      ? describeProviderReasonHint(status.reason)
-      : null;
+  const degraded = status.state === "degraded" || status.state === "unavailable";
+  const reasonHint = degraded ? describeProviderReasonHint(status.reason) : null;
   const stateLabel =
     status.state === "ready"
       ? t("provider.ready")
@@ -79,10 +78,11 @@ function ProviderCard({
           <StatusDot tone={statusTone(provider)} pulse={status.state === "checking"} />
           <div>
             <h2 className="provider-card-lg__name">{name}</h2>
-            <div className="provider-card-lg__id">
-              <code className="code-chip">{provider.id}</code>
-              {version ? <span> {t("provider.version", { version })}</span> : null}
-            </div>
+            {version ? (
+              <div className="provider-card-lg__meta">
+                {t("provider.version", { version })}
+              </div>
+            ) : null}
           </div>
         </div>
         <div className="provider-card-lg__actions">
@@ -95,61 +95,17 @@ function ProviderCard({
         </div>
       </header>
 
-      {status.state === "degraded" || status.state === "unavailable" ? (
-        <div className={`provider-status-box provider-status-box--${status.state === "degraded" ? "warning" : "danger"}`}>
-          <div className="provider-status-box__row">
-            <span className="provider-status-box__label">{t("sources.reason")}</span>
-            <code className="code-chip">{status.reason}</code>
-            <span>
-              {describeProviderReason(status.reason)}
-              {reasonHint ? ` — ${reasonHint}` : null}
-            </span>
-          </div>
-          {status.details ? (
-            <div className="provider-status-box__row">
-              <span className="provider-status-box__label">{t("sources.details")}</span>
-              <span className="provider-status-box__details">{status.details}</span>
-            </div>
-          ) : null}
+      {degraded ? (
+        <div
+          className={`provider-status-box provider-status-box--${status.state === "degraded" ? "warning" : "danger"}`}
+          role="status"
+        >
+          <span className="provider-status-box__title">
+            {describeProviderReason(status.reason)}
+          </span>
+          {reasonHint ? <span className="provider-status-box__hint">{reasonHint}</span> : null}
         </div>
       ) : null}
-
-      {status.state === "ready" ? (
-        <dl className="provider-facts provider-facts--inline">
-          {status.version ? (
-            <div className="provider-facts__row">
-              <dt>{t("sources.versionLabel")}</dt>
-              <dd>{status.version}</dd>
-            </div>
-          ) : null}
-          {status.cli_available != null ? (
-            <div className="provider-facts__row">
-              <dt>{t("sources.cliAvailable")}</dt>
-              <dd>{status.cli_available ? t("common.yes") : t("common.no")}</dd>
-            </div>
-          ) : null}
-        </dl>
-      ) : null}
-
-      <section className="capabilities" aria-label={t("sources.capabilities")}>
-        <h3 className="details-section__title">{t("sources.capabilities")}</h3>
-        <ul className="capabilities__grid">
-          {CAPABILITY_KEYS.map(({ key, labelKey }) => {
-            const supported = provider.capabilities[key];
-            return (
-              <li className="capabilities__item" key={key}>
-                <span className={supported ? "capabilities__icon is-on" : "capabilities__icon"}>
-                  <Icon name={supported ? "check" : "x"} size={13} strokeWidth={2.2} />
-                </span>
-                <span className="capabilities__label">{t(labelKey)}</span>
-                <span className="capabilities__state">
-                  {supported ? t("sources.supported") : t("sources.notSupported")}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
     </article>
   );
 }
@@ -160,27 +116,13 @@ function SourceRow({ source }: { source: SourceInfoDto }) {
     <li className="source-row">
       <div className="source-row__head">
         <span className="source-row__name">{source.name}</span>
-        <code className="code-chip source-row__id">{source.id}</code>
-        {source.explicit ? (
-          <Badge tone="info" size="sm">
-            {t("sources.explicitBadge")}
-          </Badge>
-        ) : null}
+        <span className="source-row__desc">{t(sourceDescriptionKey(source))}</span>
       </div>
-      <dl className="source-row__facts">
-        <div className="source-row__fact">
-          <dt>{t("sources.typeLabel")}</dt>
-          <dd>
-            <code className="source-row__type">{source.type}</code>
-          </dd>
-        </div>
-        {source.argument ? (
-          <div className="source-row__fact source-row__fact--argument">
-            <dt>{t("sources.argumentLabel")}</dt>
-            <dd className="source-row__argument">{source.argument}</dd>
-          </div>
-        ) : null}
-      </dl>
+      {source.explicit ? (
+        <Badge tone="info" size="sm">
+          {t("sources.explicitBadge")}
+        </Badge>
+      ) : null}
     </li>
   );
 }
@@ -244,7 +186,7 @@ function ProviderSources({ provider }: { provider: ProviderSnapshotDto }) {
   );
 }
 
-/** Sources: provider status/capabilities, read-only source list of the primary provider, helper. */
+/** Sources: provider status, read-only source list of the primary provider and the helper card. */
 export function SourcesPage() {
   const t = useT();
   const providers = useSessionStore(selectProviders);
@@ -269,16 +211,6 @@ export function SourcesPage() {
   return (
     <div className="page sources-page">
       <PageHeader title={t("sources.title")} subtitle={t("sources.subtitle")} />
-
-      <div className="info-banner" role="note">
-        <span className="info-banner__icon">
-          <Icon name="info" size={18} />
-        </span>
-        <div className="info-banner__body">
-          <div className="info-banner__title">{t("sources.aboutTitle")}</div>
-          <p className="info-banner__text">{t("sources.aboutText")}</p>
-        </div>
-      </div>
 
       {providers.length === 0 ? (
         <div className="card">

@@ -15,14 +15,16 @@ export interface ErrorStateProps {
 }
 
 /**
- * Error panel: maps `code` to a localised title + hint, shows the code badge and keeps
- * the raw diagnostic message available. Never parses `message`.
+ * Error panel: maps `code` to a localised title + hint. The raw error code and
+ * diagnostic message live in a collapsed "Технические подробности" section. Never
+ * parses `message`.
  */
 export function ErrorState({ error, title, onRetry, retrying = false, compact = false, className }: ErrorStateProps) {
   const t = useT();
   const info = describeError(error);
   const heading = title ?? info.title;
   const showMappedTitle = title != null && info.title !== title;
+  const hasTechnical = Boolean(info.code || info.diagnostic);
   return (
     <div className={cx("error-state", compact && "error-state--compact", className)} role="alert">
       <div className="error-state__icon">
@@ -31,14 +33,27 @@ export function ErrorState({ error, title, onRetry, retrying = false, compact = 
       <div className="error-state__body">
         <div className="error-state__heading">
           <span className="error-state__title">{heading}</span>
-          {info.code ? <code className="code-chip">{info.code}</code> : null}
         </div>
         {showMappedTitle ? <div className="error-state__mapped">{info.title}</div> : null}
         {info.hint ? <p className="error-state__hint">{info.hint}</p> : null}
-        {info.diagnostic ? (
-          <p className="error-state__diagnostic" title={t("error.diagnostic")}>
-            {info.diagnostic}
-          </p>
+        {hasTechnical ? (
+          <details className="tech-details error-state__tech">
+            <summary>{t("error.technicalDetails")}</summary>
+            <div className="tech-details__body">
+              {info.code ? (
+                <div className="tech-details__row">
+                  <span className="tech-details__label">{t("error.codeLabel")}</span>
+                  <code className="tech-details__value">{info.code}</code>
+                </div>
+              ) : null}
+              {info.diagnostic ? (
+                <div className="tech-details__row">
+                  <span className="tech-details__label">{t("error.diagnostic")}</span>
+                  <code className="tech-details__value">{info.diagnostic}</code>
+                </div>
+              ) : null}
+            </div>
+          </details>
         ) : null}
         {onRetry ? (
           <div className="error-state__actions">

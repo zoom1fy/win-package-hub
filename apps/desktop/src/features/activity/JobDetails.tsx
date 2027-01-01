@@ -1,50 +1,29 @@
 import type { JobSnapshotDto } from "../../bindings";
 import { formatDateTime, formatDurationMs, durationBetween } from "../../lib/format";
+import { jobStateLabel } from "../../lib/jobLabels";
 import { useT } from "../../lib/i18n";
 
-/** Detailed facts (ids, timestamps, duration) for a job. */
+/** Human-readable facts (status, start time, duration) for a finished job. */
 export function JobDetails({ job }: { job: JobSnapshotDto }) {
   const t = useT();
-  const duration = job.finished_at
-    ? durationBetween(job.started_at ?? job.created_at, job.finished_at)
-    : null;
+  const startedAt = job.started_at ?? job.created_at;
+  const duration = job.finished_at ? durationBetween(startedAt, job.finished_at) : null;
   return (
     <dl className="job-details">
       <div className="job-details__row">
-        <dt>{t("activity.job.id")}</dt>
-        <dd>
-          <code className="job-details__code">{job.id}</code>
-        </dd>
+        <dt>{t("activity.job.status")}</dt>
+        <dd>{jobStateLabel(t, job.state)}</dd>
       </div>
       <div className="job-details__row">
-        <dt>{t("activity.job.created")}</dt>
-        <dd>{formatDateTime(job.created_at)}</dd>
+        <dt>{t("activity.job.started")}</dt>
+        <dd className="job-details__mono">{formatDateTime(startedAt)}</dd>
       </div>
-      {job.started_at ? (
-        <div className="job-details__row">
-          <dt>{t("activity.job.started")}</dt>
-          <dd>{formatDateTime(job.started_at)}</dd>
-        </div>
-      ) : null}
-      {job.finished_at ? (
-        <div className="job-details__row">
-          <dt>{t("activity.job.finished")}</dt>
-          <dd>{formatDateTime(job.finished_at)}</dd>
-        </div>
-      ) : null}
       {duration != null ? (
         <div className="job-details__row">
           <dt>{t("activity.job.duration")}</dt>
-          <dd>{formatDurationMs(duration)}</dd>
+          <dd className="job-details__mono">{formatDurationMs(duration)}</dd>
         </div>
       ) : null}
-      <div className="job-details__row">
-        <dt>{t("nav.sources")}</dt>
-        <dd>
-          {job.provider}
-          {job.target?.source ? ` · ${job.target.source}` : ""}
-        </dd>
-      </div>
     </dl>
   );
 }
