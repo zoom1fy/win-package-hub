@@ -221,11 +221,12 @@ describe("AppLayout sidebar", () => {
     const mark = brand?.querySelector(".brand-mark");
     expect(mark).not.toBeNull();
     expect(mark?.querySelector("svg.brand-mark__svg")).not.toBeNull();
-    expect(mark?.querySelector(".brand-mark__w")).not.toBeNull();
-    expect(mark?.querySelector(".brand-mark__signal")).not.toBeNull();
-    // The old package glyph is gone: the mark is the custom W stroke + signal dot.
-    expect(mark?.querySelectorAll("path")).toHaveLength(1);
-    expect(mark?.querySelector("circle.brand-mark__signal")).not.toBeNull();
+    // SIGNAL parcel mark: three facets of the isometric cube (lime top, paper left, stone right).
+    expect(mark?.querySelector(".brand-mark__top")).not.toBeNull();
+    expect(mark?.querySelector(".brand-mark__left")).not.toBeNull();
+    expect(mark?.querySelector(".brand-mark__right")).not.toBeNull();
+    expect(mark?.querySelectorAll("polygon")).toHaveLength(3);
+    expect(mark?.querySelector("path, circle")).toBeNull();
   });
 
   it("shows a red provider indicator with a reason tooltip when the provider is unavailable", () => {

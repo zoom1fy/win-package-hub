@@ -1,20 +1,15 @@
 /**
- * SIGNAL application mark: a rounded accent tile with the win-package-hub "W" stroke and a small
- * signal dot. Drawn inline (no external assets) and driven by tokens in both themes.
+ * SIGNAL parcel mark: a graphite tile with an isometric cube — lime top facet, warm paper left
+ * facet, warm-stone right facet. Matches the application/tray icon (scripts/gen-icons.ps1);
+ * drawn inline, no external assets.
  */
 export function BrandMark({ size = 30 }: { size?: number }) {
   return (
     <span className="brand-mark" style={{ width: size, height: size }} aria-hidden="true">
-      <svg className="brand-mark__svg" viewBox="0 0 32 32" fill="none" focusable="false">
-        <path
-          className="brand-mark__w"
-          d="M7 11.5 10.4 21 16 13.6 21.6 21 25 11.5"
-          stroke="currentColor"
-          strokeWidth="2.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle className="brand-mark__signal" cx="25.3" cy="7.8" r="1.7" />
+      <svg className="brand-mark__svg" viewBox="0 0 32 32" focusable="false">
+        <polygon className="brand-mark__top" points="16,4.9 26.3,10 16,15.2 5.7,10" />
+        <polygon className="brand-mark__left" points="5.4,10.47 15.7,15.67 15.7,26.73 5.4,21.63" />
+        <polygon className="brand-mark__right" points="16.3,15.67 26.6,10.47 26.6,21.63 16.3,26.73" />
       </svg>
     </span>
   );

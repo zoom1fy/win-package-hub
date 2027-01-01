@@ -374,8 +374,8 @@ retryable, details? }`), а не в `ApiError` (`helper_stop`/`helper_restart` �
   командой `ui_ready` (show + unminimize + set_focus) или fallback-таймером через 3 с.
 - `bundle.active = false` (установщик — T6.1); `bundle.icon` — `icons/32x32.png`,
   `icons/128x128.png`, `icons/icon.png` и мультиразмерный `icons/icon.ico` в стиле SIGNAL
-  (графитовая плитка с лаймовой «W» и точкой-сигналом; генерируется `scripts/gen-icons.ps1`,
-  используется для окна и трея).
+  (графитовая плитка с изометрическим кубом-посылкой: лаймовая верхняя грань, бумажная левая,
+  каменная правая; генерируется `scripts/gen-icons.ps1`, используется для окна и трея).
 - Capabilities: `capabilities/default.json` — только окно `main` и `["core:default"]`
   (включает `core:event:default`: listen/unlisten/emit/emit-to). Никаких shell/fs/dialog/opener/
   updater плагинов нет; все привилегированные операции — через типизированные команды.
