@@ -858,29 +858,28 @@ fn collect_installer_types(
     package: &CatalogPackage,
     version_ids: &[PackageVersionId],
 ) -> Vec<String> {
+    // Only inspect the default (or first available) version: querying every version made
+    // packages with 100+ versions (for example Firefox) spend tens of seconds fetching
+    // per-version installer data just for a type chip.
+    let version = match default_version {
+        Some(version) => version.clone(),
+        None => match version_ids
+            .first()
+            .and_then(|id| package.GetPackageVersionInfo(id).ok())
+        {
+            Some(version) => version,
+            None => return Vec::new(),
+        },
+    };
     let Ok(install_options) =
         activate::<InstallOptions>(&CLSID_INSTALL_OPTIONS, "CoCreateInstance(InstallOptions)")
     else {
         return Vec::new();
     };
-    let mut types: Vec<String> = Vec::new();
-    let mut push = |name: Option<&'static str>| {
-        if let Some(name) = name {
-            if !types.iter().any(|existing| existing.as_str() == name) {
-                types.push(name.to_owned());
-            }
-        }
-    };
-    if let Some(version) = default_version {
-        push(applicable_installer_type(version, &install_options));
-    }
-    for version_id in version_ids {
-        let Ok(version) = package.GetPackageVersionInfo(version_id) else {
-            continue;
-        };
-        push(applicable_installer_type(&version, &install_options));
-    }
-    types
+    applicable_installer_type(&version, &install_options)
+        .map(str::to_owned)
+        .into_iter()
+        .collect()
 }
 
 fn applicable_installer_type(
