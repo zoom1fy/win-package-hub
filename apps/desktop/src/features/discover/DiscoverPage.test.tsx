@@ -107,6 +107,10 @@ describe("DiscoverPage", () => {
     expect(
       await screen.findByText("Git is a free and open source distributed version control system."),
     ).toBeInTheDocument();
+    // Version is visible immediately; secondary metadata is behind the disclosure.
+    expect(screen.getByText("2.47.1")).toBeInTheDocument();
+    expect(screen.queryByText("https://git-scm.com")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Дополнительная информация" }));
     expect(screen.getByText("https://git-scm.com")).toBeInTheDocument();
 
     const installButton = screen.getByRole("button", { name: "Установить" });
@@ -278,6 +282,17 @@ describe("DiscoverPage", () => {
         expect(detailsSpy).toHaveBeenCalledWith("winget", wingetGit.package),
       );
       expect(await screen.findByText("Сведения о пакете")).toBeInTheDocument();
+      expect(screen.getByText("2.56.1.2")).toBeInTheDocument();
+      // License, homepage, tags and versions live behind the disclosure.
+      expect(screen.queryByText("GPL-2.0")).not.toBeInTheDocument();
+      expect(screen.queryByText("Версии в каталоге")).not.toBeInTheDocument();
+      const moreButton = screen.getByRole("button", { name: "Дополнительная информация" });
+      expect(moreButton).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(moreButton);
+      expect(moreButton).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByText("GPL-2.0")).toBeInTheDocument();
+      expect(screen.getByText("https://git-scm.com")).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /git-scm/ })).not.toBeInTheDocument();
       expect(screen.getByText("Версии в каталоге")).toBeInTheDocument();
       const versionsBox = screen.getByLabelText("Версий в каталоге: 81");
       // Long version lists are collapsed to the newest 8 chips; "show all" expands them.
@@ -288,10 +303,9 @@ describe("DiscoverPage", () => {
       expect(versionsBox).toHaveClass("details-versions--expanded");
       fireEvent.click(screen.getByRole("button", { name: "Свернуть" }));
       expect(versionsBox.querySelectorAll(".chip")).toHaveLength(8);
+      fireEvent.click(moreButton);
+      expect(screen.queryByText("GPL-2.0")).not.toBeInTheDocument();
 
-      expect(screen.getByText("GPL-2.0")).toBeInTheDocument();
-      expect(screen.getByText("https://git-scm.com")).toBeInTheDocument();
-      expect(screen.queryByRole("link", { name: /git-scm/ })).not.toBeInTheDocument();
       expect(container.querySelectorAll("img")).toHaveLength(0);
       expect(screen.getByText("Не установлен")).toBeInTheDocument();
 

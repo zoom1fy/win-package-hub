@@ -1,9 +1,15 @@
-import { useState } from "react";
-import type { InstalledPackageDto, PackageSummaryDto, ProviderSnapshotDto } from "../../bindings";
+import { useId, useState } from "react";
+import type {
+  InstalledPackageDto,
+  PackageDetailsDto,
+  PackageSummaryDto,
+  ProviderSnapshotDto,
+} from "../../bindings";
 import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorState } from "../../components/ErrorState";
+import { Icon } from "../../components/Icon";
 import { Skeleton } from "../../components/Skeleton";
 import { cx } from "../../lib/cx";
 import { settle, toastError, toastSuccess } from "../../lib/feedback";
@@ -75,6 +81,112 @@ function VersionsBlock({ versions }: { versions: string[] }) {
         ))}
       </div>
     </div>
+  );
+}
+
+interface PackageFactsProps {
+  details: PackageDetailsDto;
+  latestVersion: string | null;
+  publisher: string | null;
+  versions: string[];
+}
+
+/** Key facts are always visible; secondary metadata and versions sit behind a disclosure. */
+function PackageFacts({ details, latestVersion, publisher, versions }: PackageFactsProps) {
+  const t = useT();
+  const [expanded, setExpanded] = useState(false);
+  const contentId = useId();
+  const hasExtraFacts = Boolean(
+    details.license ||
+      details.installer_types.length > 0 ||
+      details.homepage ||
+      details.tags.length > 0,
+  );
+  const hasMore = hasExtraFacts || versions.length > 0;
+
+  return (
+    <section className="details-section">
+      <h3 className="details-section__title">{t("discover.details.factsTitle")}</h3>
+      <dl className="details-facts">
+        <div className="details-fact">
+          <dt>{t("discover.details.latestVersion")}</dt>
+          <dd className="details-fact__mono">{latestVersion ?? "—"}</dd>
+        </div>
+        {publisher ? (
+          <div className="details-fact">
+            <dt>{t("discover.details.publisher")}</dt>
+            <dd>{publisher}</dd>
+          </div>
+        ) : null}
+      </dl>
+      {hasMore ? (
+        <div className="details-more">
+          <button
+            type="button"
+            className="details-more__toggle"
+            aria-expanded={expanded}
+            aria-controls={contentId}
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {t("discover.details.more")}
+            <Icon
+              name="chevron-down"
+              size={16}
+              className={cx("details-more__chevron", expanded && "is-open")}
+            />
+          </button>
+          {expanded ? (
+            <div className="details-more__content" id={contentId}>
+              {hasExtraFacts ? (
+                <dl className="details-facts">
+                  {details.license ? (
+                    <div className="details-fact">
+                      <dt>{t("discover.details.license")}</dt>
+                      <dd>{details.license}</dd>
+                    </div>
+                  ) : null}
+                  {details.installer_types.length > 0 ? (
+                    <div className="details-fact">
+                      <dt>{t("discover.details.installerTypes")}</dt>
+                      <dd>
+                        <span className="chips">
+                          {details.installer_types.map((type) => (
+                            <span className="chip" key={type}>
+                              {type}
+                            </span>
+                          ))}
+                        </span>
+                      </dd>
+                    </div>
+                  ) : null}
+                  {details.homepage ? (
+                    <div className="details-fact details-fact--wide">
+                      <dt>{t("discover.details.homepage")}</dt>
+                      <dd className="details-fact__mono details-fact__break">{details.homepage}</dd>
+                    </div>
+                  ) : null}
+                  {details.tags.length > 0 ? (
+                    <div className="details-fact details-fact--wide">
+                      <dt>{t("discover.details.tags")}</dt>
+                      <dd>
+                        <span className="chips">
+                          {details.tags.map((tag) => (
+                            <span className="chip" key={tag}>
+                              {tag}
+                            </span>
+                          ))}
+                        </span>
+                      </dd>
+                    </div>
+                  ) : null}
+                </dl>
+              ) : null}
+              {versions.length > 0 ? <VersionsBlock versions={versions} /> : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
   );
 }
 
@@ -256,64 +368,13 @@ export function PackageDetailsPane({ provider, selected, badges, usable }: Packa
       </section>
 
       {details ? (
-        <section className="details-section">
-          <h3 className="details-section__title">{t("discover.details.factsTitle")}</h3>
-          <dl className="details-facts">
-            <div className="details-fact">
-              <dt>{t("discover.details.latestVersion")}</dt>
-              <dd className="details-fact__mono">{latestVersion ?? "—"}</dd>
-            </div>
-            {publisher ? (
-              <div className="details-fact">
-                <dt>{t("discover.details.publisher")}</dt>
-                <dd>{publisher}</dd>
-              </div>
-            ) : null}
-            {details.license ? (
-              <div className="details-fact">
-                <dt>{t("discover.details.license")}</dt>
-                <dd>{details.license}</dd>
-              </div>
-            ) : null}
-            {details.installer_types.length > 0 ? (
-              <div className="details-fact">
-                <dt>{t("discover.details.installerTypes")}</dt>
-                <dd>
-                  <span className="chips">
-                    {details.installer_types.map((type) => (
-                      <span className="chip" key={type}>
-                        {type}
-                      </span>
-                    ))}
-                  </span>
-                </dd>
-              </div>
-            ) : null}
-            {details.homepage ? (
-              <div className="details-fact details-fact--wide">
-                <dt>{t("discover.details.homepage")}</dt>
-                <dd className="details-fact__mono details-fact__break">{details.homepage}</dd>
-              </div>
-            ) : null}
-            {details.tags.length > 0 ? (
-              <div className="details-fact details-fact--wide">
-                <dt>{t("discover.details.tags")}</dt>
-                <dd>
-                  <span className="chips">
-                    {details.tags.map((tag) => (
-                      <span className="chip" key={tag}>
-                        {tag}
-                      </span>
-                    ))}
-                  </span>
-                </dd>
-              </div>
-            ) : null}
-          </dl>
-          {versionsNewestFirst.length > 0 ? (
-            <VersionsBlock key={packageKey(selected.package)} versions={versionsNewestFirst} />
-          ) : null}
-        </section>
+        <PackageFacts
+          key={packageKey(selected.package)}
+          details={details}
+          latestVersion={latestVersion}
+          publisher={publisher}
+          versions={versionsNewestFirst}
+        />
       ) : null}
 
       {installOpen ? (
