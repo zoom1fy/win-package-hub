@@ -3,7 +3,7 @@ import { StatusDot, type BadgeTone } from "../components/Badge";
 import { Icon, type IconName } from "../components/Icon";
 import { Spinner } from "../components/Spinner";
 import { cx } from "../lib/cx";
-import { describeProviderReason } from "../lib/errors";
+import { describeProviderReason, describeProviderReasonHint } from "../lib/errors";
 import { useT } from "../lib/i18n";
 import { isCatalogUsable, useUpgrades } from "../lib/queries";
 import { selectActiveJobCount, useJobsStore } from "../stores/jobs";
@@ -85,9 +85,13 @@ function ProviderSummary() {
   const shortName =
     provider.id === "winget" || name === "Windows Package Manager" ? "winget" : name;
   const version = providerVersion(provider);
+  const reasonHint =
+    status.state === "degraded" || status.state === "unavailable"
+      ? describeProviderReasonHint(status.reason)
+      : null;
   const tooltip =
     status.state === "degraded" || status.state === "unavailable"
-      ? `${name}: ${describeProviderReason(status.reason)}${status.details ? ` — ${status.details}` : ""}`
+      ? `${name}: ${describeProviderReason(status.reason)}${reasonHint ? ` — ${reasonHint}` : ""}`
       : `${name}${version ? ` ${version}` : ""}`;
 
   return (
@@ -133,7 +137,6 @@ export function AppLayout() {
           </div>
         </div>
 
-        <div className="sidebar__section-label">{t("nav.workspace")}</div>
         <nav className="sidebar__nav" aria-label={t("nav.main")}>
           <NavItem to="/discover" icon="compass" label={t("nav.discover")} />
           <NavItem to="/installed" icon="package" label={t("nav.installed")} />

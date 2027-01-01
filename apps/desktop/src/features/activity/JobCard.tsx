@@ -145,15 +145,17 @@ export function JobCard({ job, nested = false, showDetails = false }: JobCardPro
           {elevatedRetry ? <ElevatedRetryButton job={job} /> : null}
           {agreementsRetry ? <AgreementsRetryButton job={job} /> : null}
           {helperLost ? <RefreshListsButton /> : null}
-          <Button
-            size="sm"
-            variant="ghost"
-            icon="terminal"
-            aria-expanded={logOpen}
-            onClick={() => toggleLog(job.id)}
-          >
-            {logOpen ? t("activity.logHide") : t("activity.logOpen")}
-          </Button>
+          {job.state !== "succeeded" ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              icon="terminal"
+              aria-expanded={logOpen}
+              onClick={() => toggleLog(job.id)}
+            >
+              {logOpen ? t("activity.logHideShort") : t("activity.logOpenShort")}
+            </Button>
+          ) : null}
         </div>
       </header>
 
@@ -181,7 +183,9 @@ export function JobCard({ job, nested = false, showDetails = false }: JobCardPro
         </div>
       ) : null}
 
-      {error ? <JobErrorBlock error={error} note={errorNote} /> : null}
+      {error ? (
+        <JobErrorBlock error={error} note={errorNote} showTechnical={job.state === "failed"} />
+      ) : null}
       <JobOutcome job={job} />
       {showDetails ? <JobDetails job={job} /> : null}
       {logOpen ? <LogPanel jobId={job.id} active={active} /> : null}

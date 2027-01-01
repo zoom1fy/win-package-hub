@@ -16,6 +16,7 @@ import { JobStateBadge } from "../../components/JobStateBadge";
 import { Select, type SelectOption } from "../../components/Select";
 import { SkeletonList } from "../../components/Skeleton";
 import { cx } from "../../lib/cx";
+import { describeError } from "../../lib/errors";
 import { formatDateTime, formatDurationMs, durationBetween, formatShortDateTime } from "../../lib/format";
 import { useT, type Translator } from "../../lib/i18n";
 import { api } from "../../lib/ipc";
@@ -80,9 +81,11 @@ function HistoryRow({ job, expanded, logOpen, onToggle, onToggleLog }: HistoryRo
   const displayTitle = formatJobTitle(job);
   const metaParts = [
     job.target?.id ?? null,
-    formatShortDateTime(job.created_at),
+    formatShortDateTime(job.started_at ?? job.created_at),
     duration != null ? formatDurationMs(duration) : null,
   ].filter(Boolean);
+  const errorTitle = job.error ? describeError(job.error).title : null;
+  const unsuccessful = job.state !== "succeeded";
   const helperLost = isHelperLostJob(job);
   const elevatedRetry = job.state === "failed" && canElevatedRetry(job);
   const agreementKind = job.state === "failed" ? agreementsKind(job) : null;
@@ -114,10 +117,10 @@ function HistoryRow({ job, expanded, logOpen, onToggle, onToggleLog }: HistoryRo
             <JobStateBadge state={job.state} />
           </span>
           <span className="history-row__meta">{metaParts.join(" · ")}</span>
-          {job.error ? (
+          {errorTitle ? (
             <span className="history-row__error">
               <Icon name="alert-triangle" size={13} />
-              {job.error.code}
+              {errorTitle}
             </span>
           ) : null}
         </span>
@@ -127,19 +130,33 @@ function HistoryRow({ job, expanded, logOpen, onToggle, onToggleLog }: HistoryRo
       {expanded ? (
         <div className="history-row__details">
           <JobDetails job={job} />
-          {job.error ? <JobErrorBlock error={job.error} note={errorNote} /> : null}
+          {job.error ? (
+            <JobErrorBlock
+              error={job.error}
+              note={errorNote}
+              showTechnical={job.state === "failed"}
+            />
+          ) : null}
           <JobOutcome job={job} />
           <div className="history-row__actions">
-            <Button size="sm" variant="ghost" icon="terminal" aria-expanded={logOpen} onClick={onToggleLog}>
-              {logOpen ? t("activity.logHide") : t("activity.logOpen")}
-            </Button>
+            {unsuccessful ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="terminal"
+                aria-expanded={logOpen}
+                onClick={onToggleLog}
+              >
+                {logOpen ? t("activity.logHide") : t("activity.logOpen")}
+              </Button>
+            ) : null}
             {job.state === "failed" && job.error?.retryable ? <RetryJobButton job={job} /> : null}
             {elevatedRetry ? <ElevatedRetryButton job={job} /> : null}
             {agreementsRetry ? <AgreementsRetryButton job={job} /> : null}
             {helperLost ? <RefreshListsButton /> : null}
             <span className="history-row__stamp">{formatDateTime(job.finished_at ?? job.created_at)}</span>
           </div>
-          {logOpen ? <LogPanel jobId={job.id} active={false} /> : null}
+          {unsuccessful && logOpen ? <LogPanel jobId={job.id} active={false} /> : null}
         </div>
       ) : null}
     </li>

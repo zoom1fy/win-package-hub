@@ -94,7 +94,7 @@ describe("jobCompletionToast", () => {
     });
   });
 
-  it("maps failed jobs to an error toast with the job error code and Russian title", () => {
+  it("maps failed jobs to an error toast with the mapped title and hint (no raw code)", () => {
     const job = makeJob({
       id: "job-failed",
       action: "install",
@@ -110,7 +110,8 @@ describe("jobCompletionToast", () => {
       title: "Не удалось выполнить: Установка Git.Git",
     });
     expect(toast?.description).toContain("Не удалось загрузить установщик");
-    expect(toast?.description).toContain("download_failed");
+    expect(toast?.description).toContain("Проверьте подключение к сети");
+    expect(toast?.description).not.toContain("download_failed");
   });
 
   it("still shows an error toast for a failed job without error details", () => {

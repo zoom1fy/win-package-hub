@@ -1,6 +1,7 @@
 import type { HelperStateDto } from "../../bindings";
 import { Badge, StatusDot, type BadgeTone } from "../../components/Badge";
 import { Button } from "../../components/Button";
+import { Icon } from "../../components/Icon";
 import { Spinner } from "../../components/Spinner";
 import { describeHelperCode } from "../../lib/errors";
 import { settle, toastHelperActionError, toastSuccess } from "../../lib/feedback";
@@ -35,8 +36,9 @@ function helperStateLabel(t: Translator, state: HelperStateDto["state"]): string
 }
 
 /**
- * Elevated helper card on the Sources page: state, versions/pid, unavailable code with
- * a human explanation and the `helperRestart` / `helperStop` actions.
+ * Elevated helper card on the Sources page: human state, a short explanation/hint and
+ * the `helperRestart` / `helperStop` actions. Raw helper codes, versions and PIDs are
+ * intentionally not shown in the user-facing UI.
  */
 export function HelperCard() {
   const t = useT();
@@ -74,12 +76,6 @@ export function HelperCard() {
           <StatusDot tone={tone} pulse={helper.state === "starting"} />
           <div>
             <h2 className="provider-card-lg__name">{t("helper.title")}</h2>
-            <div className="provider-card-lg__id">
-              <code className="code-chip">win-package-hub-helper</code>
-              {helper.state === "active" ? (
-                <span>{t("provider.version", { version: helper.version })}</span>
-              ) : null}
-            </div>
           </div>
         </div>
         <div className="provider-card-lg__actions">
@@ -119,42 +115,17 @@ export function HelperCard() {
       ) : null}
 
       {helper.state === "active" ? (
-        <dl className="provider-facts provider-facts--inline">
-          <div className="provider-facts__row">
-            <dt>{t("helper.version")}</dt>
-            <dd>{helper.version}</dd>
-          </div>
-          {helper.winget_version ? (
-            <div className="provider-facts__row">
-              <dt>{t("helper.wingetVersion")}</dt>
-              <dd>{helper.winget_version}</dd>
-            </div>
-          ) : null}
-          {helper.pid != null ? (
-            <div className="provider-facts__row">
-              <dt>{t("helper.pid")}</dt>
-              <dd>{helper.pid}</dd>
-            </div>
-          ) : null}
-        </dl>
+        <p className="helper-card__text">{t("helper.activeHint")}</p>
       ) : null}
 
       {helper.state === "unavailable" && info ? (
-        <div className="provider-status-box provider-status-box--danger">
-          <div className="provider-status-box__row">
-            <span className="provider-status-box__label">{t("sources.reason")}</span>
-            <code className="code-chip">{helper.code}</code>
-            <span>
-              {info.title} — {info.hint}
-            </span>
-          </div>
-          <div className="provider-status-box__row">
-            <span className="provider-status-box__label">{t("sources.details")}</span>
-            <span className="provider-status-box__details">{helper.message}</span>
-          </div>
+        <div className="helper-card__status-row" role="status">
+          <Icon name="alert-triangle" size={15} className="helper-card__status-icon" />
+          <span className="helper-card__text">
+            <strong className="helper-card__status-title">{info.title}</strong> {info.hint}
+          </span>
         </div>
       ) : null}
-
     </article>
   );
 }

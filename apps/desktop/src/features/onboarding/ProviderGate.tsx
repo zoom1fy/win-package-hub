@@ -15,7 +15,7 @@ export interface ProviderRetryButtonProps {
   label?: string;
 }
 
-/** "Повторить проверку" button: runs the provider health check and reports the result. */
+/** "Проверить снова" button: runs the provider health check and reports the result. */
 export function ProviderRetryButton({
   providerId,
   size = "md",
@@ -48,6 +48,9 @@ export function ProviderRetryButton({
  *  - checking → waiting screen (the backend event updates it automatically);
  *  - degraded → warning banner above the page content (content stays usable);
  *  - ready → children.
+ *
+ * Only human-readable reasons and hints are shown — raw reason codes and diagnostic
+ * details stay out of the onboarding UI.
  */
 export function ProviderGate({ children }: { children: ReactNode }) {
   const t = useT();
@@ -95,30 +98,12 @@ export function ProviderGate({ children }: { children: ReactNode }) {
           </div>
           <h1 className="provider-gate__title">{t("onboarding.unavailableTitle")}</h1>
           <p className="provider-gate__hint">{t("onboarding.unavailableHint")}</p>
-          <dl className="provider-facts">
-            <div className="provider-facts__row">
-              <dt>{t("provider.title")}</dt>
-              <dd>
-                {name} <span className="provider-facts__muted">({provider.id})</span>
-              </dd>
-            </div>
-            <div className="provider-facts__row">
-              <dt>{t("onboarding.reason")}</dt>
-              <dd>
-                <code className="code-chip">{status.reason}</code>{" "}
-                {describeProviderReason(status.reason)}
-                {reasonHint ? <div className="provider-facts__hint">{reasonHint}</div> : null}
-              </dd>
-            </div>
-            {status.details ? (
-              <div className="provider-facts__row">
-                <dt>{t("onboarding.details")}</dt>
-                <dd className="provider-facts__details" title={t("onboarding.details")}>
-                  {status.details}
-                </dd>
-              </div>
-            ) : null}
-          </dl>
+          <div className="provider-gate__reason">
+            <span className="provider-gate__reason-title">
+              {describeProviderReason(status.reason)}
+            </span>
+            {reasonHint ? <span>{reasonHint}</span> : null}
+          </div>
           <ProviderRetryButton providerId={provider.id} />
         </div>
       </div>
@@ -133,15 +118,8 @@ export function ProviderGate({ children }: { children: ReactNode }) {
           <div className="provider-banner__body">
             <div className="provider-banner__title">{t("onboarding.degradedTitle")}</div>
             <div className="provider-banner__text">
-              <code className="code-chip">{status.reason}</code>{" "}
               {describeProviderReason(status.reason)}
               {reasonHint ? <span> — {reasonHint}</span> : null}
-              {status.details ? (
-                <details className="provider-banner__details">
-                  <summary>{t("onboarding.details")}</summary>
-                  <code className="provider-banner__details-text">{status.details}</code>
-                </details>
-              ) : null}
             </div>
           </div>
           <ProviderRetryButton providerId={provider.id} size="sm" variant="secondary" />

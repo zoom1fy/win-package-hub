@@ -151,4 +151,67 @@ describe("HistoryList error actions", () => {
       within(sourceRow).queryByRole("button", { name: "Повторить с принятием соглашений" }),
     ).not.toBeInTheDocument();
   });
+
+  it("shows human details without dev fields and exposes the log/technical details only for unsuccessful jobs", async () => {
+    const user = userEvent.setup();
+    useSessionStore.getState().hydrateFromSnapshot(makeSnapshot({ settings: makeSettings() }));
+
+    const succeeded = makeJob({
+      id: "hist-ok",
+      action: "install",
+      title: "Install Git.Git",
+      target: fakeRef("Git.Git"),
+      state: "succeeded",
+      started_at: "2026-12-31T10:00:00Z",
+      finished_at: "2026-12-31T10:00:07Z",
+      outcome: { installed_version: "2.47.1", reboot_required: false, already_satisfied: false },
+    });
+    const failed = makeJob({
+      id: "hist-fail",
+      action: "install",
+      title: "Install 7zip.7zip",
+      target: fakeRef("7zip.7zip"),
+      state: "failed",
+      started_at: "2026-12-31T10:01:00Z",
+      finished_at: "2026-12-31T10:01:04Z",
+      error: { code: "download_failed", message: "HTTP 503", retryable: true },
+    });
+    vi.spyOn(api, "listHistory").mockResolvedValue({ items: [succeeded, failed], total: 2 });
+    const logSpy = vi.spyOn(api, "getJobLog").mockResolvedValue("Downloading 7zip...\n");
+
+    renderWithProviders(<HistoryList />, { withRouter: false });
+
+    const okTitle = await screen.findByText("Установка Git.Git");
+    const okRow = okTitle.closest("li") as HTMLElement;
+    await user.click(okTitle.closest("button") as HTMLButtonElement);
+    expect(within(okRow).getByText("Установленная версия: 2.47.1")).toBeInTheDocument();
+    const okDetails = okRow.querySelector(".job-details") as HTMLElement;
+    expect(okDetails).not.toBeNull();
+    expect(within(okDetails).getByText("Выполнено")).toBeInTheDocument();
+    expect(within(okDetails).getByText("Статус")).toBeInTheDocument();
+    expect(within(okDetails).getByText("Начата")).toBeInTheDocument();
+    expect(within(okDetails).getByText("Длительность")).toBeInTheDocument();
+    expect(within(okRow).queryByRole("button", { name: /журнал/i })).not.toBeInTheDocument();
+    expect(okRow.textContent).not.toContain("hist-ok");
+    expect(okRow.textContent).not.toContain("fake");
+    expect(logSpy).not.toHaveBeenCalled();
+
+    const failTitle = screen.getByText("Установка 7zip.7zip");
+    const failRow = failTitle.closest("li") as HTMLElement;
+    // Summary shows the human error title instead of the raw code.
+    expect(within(failRow).getAllByText("Не удалось загрузить установщик").length).toBeGreaterThan(0);
+    expect(failRow.textContent).not.toContain("download_failed");
+
+    await user.click(failTitle.closest("button") as HTMLButtonElement);
+    const tech = failRow.querySelector("details.tech-details") as HTMLElement | null;
+    expect(tech).not.toBeNull();
+    expect(tech).not.toHaveAttribute("open");
+    expect(within(tech as HTMLElement).getByText("download_failed")).toBeInTheDocument();
+    expect(within(tech as HTMLElement).getByText("HTTP 503")).toBeInTheDocument();
+
+    await user.click(within(failRow).getByRole("button", { name: "Показать журнал" }));
+    await waitFor(() => expect(logSpy).toHaveBeenCalledWith("hist-fail", 32768));
+    expect(await within(failRow).findByText(/Downloading 7zip/)).toBeInTheDocument();
+    expect(within(failRow).getByRole("button", { name: "Скрыть журнал" })).toBeInTheDocument();
+  });
 });

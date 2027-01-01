@@ -280,7 +280,7 @@ const PROVIDER_REASONS: Record<string, ProviderReasonInfo> = {
   },
   app_installer_missing: {
     text: "App Installer (winget) не установлен или не зарегистрирован.",
-    hint: "Установите или обновите App Installer из Microsoft Store и нажмите «Повторить проверку».",
+    hint: "Установите или обновите App Installer из Microsoft Store и нажмите «Проверить снова».",
   },
   worker_unavailable: {
     text: "Не удалось запустить рабочий поток winget.",
