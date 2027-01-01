@@ -133,6 +133,7 @@ export function AppLayout() {
           </div>
         </div>
 
+        <div className="sidebar__section-label">{t("nav.workspace")}</div>
         <nav className="sidebar__nav" aria-label={t("nav.main")}>
           <NavItem to="/discover" icon="compass" label={t("nav.discover")} />
           <NavItem to="/installed" icon="package" label={t("nav.installed")} />

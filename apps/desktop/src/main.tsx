@@ -6,6 +6,7 @@ import { ErrorBoundary } from "./app/ErrorBoundary";
 import { createQueryClient } from "./lib/queryClient";
 import "./styles/tokens.css";
 import "./styles/app.css";
+import "./styles/design-code.css";
 
 const queryClient = createQueryClient();
 const container = document.getElementById("root");

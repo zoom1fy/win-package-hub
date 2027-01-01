@@ -219,7 +219,7 @@ export function InstalledPage() {
           onChange={(event) => setFilter(event.target.value)}
           placeholder={t("installed.searchPlaceholder")}
           aria-label={t("installed.searchLabel")}
-          className="toolbar__search"
+          wrapperClassName="toolbar__search"
         />
         <Switch
           checked={onlyUpgradable}
