@@ -1,9 +1,9 @@
 # QA: фронтенд на реальном winget (T2.3)
 
-Read-only smoke standalone debug-сборки `target/debug/wingui.exe` на этой машине
+Read-only smoke standalone debug-сборки `target/debug/win-package-hub.exe` на этой машине
 (`winget` 1.30.320, Windows, medium IL). Сборка: `npm run build` +
 `npm run tauri -- build --debug --no-bundle`; запуск с чистым временным
-`WINGUI_DATA_DIR` и **без** `WINGUI_FAKE_PROVIDER`. Интерактивная проверка — через
+`WPH_DATA_DIR` и **без** `WPH_FAKE_PROVIDER`. Интерактивная проверка — через
 CDP WebView2 (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`):
 чтение DOM, клики по вкладкам/результатам, ввод в поля. Мутации
 (`Установить`/`Удалить`/`Обновить`/`Обновить всё`) не запускались; диалог удаления

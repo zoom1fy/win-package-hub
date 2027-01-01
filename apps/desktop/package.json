@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "wingui desktop frontend (Tauri 2 + React + TypeScript + Vite)",
+  "description": "win-package-hub desktop frontend (Tauri 2 + React + TypeScript + Vite)",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

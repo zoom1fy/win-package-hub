@@ -10,7 +10,7 @@ name = "wingui_helper"
 path = "src/lib.rs"
 
 [[bin]]
-name = "wingui-helper"
+name = "win-package-hub-helper"
 path = "src/main.rs"
 # The elevated manifest is linked into binary targets; keeping the test
 # harness out of the binary means `cargo test -p wingui-helper` never tries

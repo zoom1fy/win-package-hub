@@ -10,11 +10,11 @@
 //! Ignored by default. Run from the repository root:
 //!
 //! ```powershell
-//! $env:WINGUI_TEST_WINGET = '1'
+//! $env:WPH_TEST_WINGET = '1'
 //! cargo test -p wingui-winget --test live_mutations -- --ignored --nocapture
 //! ```
 //!
-//! Without `WINGUI_TEST_WINGET=1` every test skips itself even when `--ignored` is passed.
+//! Without `WPH_TEST_WINGET=1` every test skips itself even when `--ignored` is passed.
 //! `export` only needs `winget.exe` (it does not touch COM); the provider refresh test
 //! needs COM and copies the WinMD next to the test executable.
 
@@ -38,10 +38,10 @@ const TEST_PACKAGE_SOURCE: &str = "winget";
 const TEST_PACKAGE_VERSION: &str = "16.0.0";
 
 fn live_enabled() -> bool {
-    match std::env::var("WINGUI_TEST_WINGET") {
+    match std::env::var("WPH_TEST_WINGET") {
         Ok(value) if value == "1" => true,
         _ => {
-            eprintln!("skipping live winget mutation test: set WINGUI_TEST_WINGET=1 to run it");
+            eprintln!("skipping live winget mutation test: set WPH_TEST_WINGET=1 to run it");
             false
         }
     }
@@ -76,7 +76,7 @@ fn export_output_path(log: &MemoryLog) -> Option<PathBuf> {
 }
 
 #[tokio::test]
-#[ignore = "requires installed winget CLI and WINGUI_TEST_WINGET=1"]
+#[ignore = "requires installed winget CLI and WPH_TEST_WINGET=1"]
 async fn live_export_returns_sources_and_packages() {
     if !live_enabled() {
         return;
@@ -190,7 +190,7 @@ fn find_installed<'a>(installed: &'a [InstalledPackage], id: &str) -> Option<&'a
 /// `installed()` and `upgrades()` in the very same provider (same `WingetClient`, same
 /// process) must reflect the new machine state without a restart.
 #[tokio::test]
-#[ignore = "requires installed winget, WINGUI_TEST_WINGET=1 and an absent BurntSushi.ripgrep.MSVC; installs and removes it (user scope)"]
+#[ignore = "requires installed winget, WPH_TEST_WINGET=1 and an absent BurntSushi.ripgrep.MSVC; installs and removes it (user scope)"]
 async fn live_provider_installed_refreshes_after_mutations() {
     if !live_enabled() {
         return;

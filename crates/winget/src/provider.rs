@@ -7,7 +7,7 @@
 //!   (read-only listing delegated to the inherent `list_sources` helper).
 //! * Mutations through the COM mutation worker: `install`, `uninstall`, `upgrade` with
 //!   progress, cancellation, correlation data (`{"job_id": ...}`), a per-job temporary
-//!   installer log (`%TEMP%\wingui-logs\<job_id>.log`) and typed error mapping.
+//!   installer log (`%TEMP%\win-package-hub-logs\<job_id>.log`) and typed error mapping.
 //! * CLI operations through [`crate::cli`]: `set_pin` (`winget pin add/remove`) and
 //!   `export` (`winget export -o <temp> --include-versions`).
 //! * `import` deliberately keeps the trait default (`Unsupported("import")`) until the
@@ -140,7 +140,7 @@ const INSTALLED_TIMEOUT: Duration = Duration::from_secs(120);
 const UPGRADES_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Directory under `%TEMP%` for per-job winget installer logs.
-const MUTATION_LOG_DIR: &str = "wingui-logs";
+const MUTATION_LOG_DIR: &str = "win-package-hub-logs";
 /// Maximum number of bytes read from the tail of a winget installer log.
 const LOG_TAIL_MAX_BYTES: u64 = 256 * 1024;
 /// Maximum number of lines copied from a winget installer log into the job log.
@@ -538,7 +538,7 @@ fn detect_cli_available() -> bool {
     cli::find_winget_exe().is_some()
 }
 
-/// Temporary log path for a job mutation: `%TEMP%\wingui-logs\<job_id>.log`.
+/// Temporary log path for a job mutation: `%TEMP%\win-package-hub-logs\<job_id>.log`.
 fn mutation_log_path(job_id: &JobId) -> PathBuf {
     std::env::temp_dir()
         .join(MUTATION_LOG_DIR)
@@ -547,7 +547,10 @@ fn mutation_log_path(job_id: &JobId) -> PathBuf {
 
 /// Temporary output path for `winget export`.
 fn export_temp_path() -> PathBuf {
-    std::env::temp_dir().join(format!("wingui-export-{}.json", uuid::Uuid::now_v7()))
+    std::env::temp_dir().join(format!(
+        "win-package-hub-export-{}.json",
+        uuid::Uuid::now_v7()
+    ))
 }
 
 /// Maps a pin request to the CLI arguments, a log action label and the outcome message.
@@ -1539,13 +1542,21 @@ mod tests {
     }
 
     fn temp_test_path(label: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("wingui-test-{label}-{}.tmp", uuid::Uuid::now_v7()))
+        std::env::temp_dir().join(format!(
+            "win-package-hub-test-{label}-{}.tmp",
+            uuid::Uuid::now_v7()
+        ))
     }
 
     #[test]
     fn read_text_tail_handles_encodings_truncation_and_missing_files() {
         assert_eq!(
-            read_text_tail(Path::new(r"C:\definitely\missing\wingui.log"), 1024, 100).unwrap(),
+            read_text_tail(
+                Path::new(r"C:\definitely\missing\win-package-hub.log"),
+                1024,
+                100
+            )
+            .unwrap(),
             None
         );
 

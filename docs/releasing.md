@@ -1,4 +1,4 @@
-# Релизный процесс wingui
+# Релизный процесс win-package-hub
 
 Автоматизация живёт в `.github/workflows/` и `scripts/release/`. Никаких внешних действий (release-please и т.п.) не требуется — только стандартные GitHub Actions и Python-скрипты из репозитория.
 
@@ -20,7 +20,7 @@ feature PR ──► CI (frontend + rust-windows) ──► merge в main
                               Release Tag: создать тег vX.Y.Z (если его нет)
                                            │ workflow_call
                                            ▼
-                       Release: сборка → wingui-X.Y.Z-windows-x64.zip
+                       Release: сборка → win-package-hub-X.Y.Z-windows-x64.zip
                                 + SHA256SUMS.txt → GitHub Release
 ```
 
@@ -31,10 +31,10 @@ feature PR ──► CI (frontend + rust-windows) ──► merge в main
 
 | Файл | Триггеры | Что делает |
 |---|---|---|
-| `.github/workflows/ci.yml` | `push` в `main`, `pull_request`, `workflow_dispatch` | `frontend` (Ubuntu): `npm ci`, typecheck, lint, Vitest, build, тесты релизных скриптов. `rust-windows` (Windows): fmt, clippy `-D warnings`, `cargo test --workspace`. `build-windows` (Windows, только не-PR): `tauri build --no-bundle`, `cargo build --release -p wingui-helper`, проверка наличия `wingui.exe`, `wingui-helper.exe`, WinMD |
+| `.github/workflows/ci.yml` | `push` в `main`, `pull_request`, `workflow_dispatch` | `frontend` (Ubuntu): `npm ci`, typecheck, lint, Vitest, build, тесты релизных скриптов. `rust-windows` (Windows): fmt, clippy `-D warnings`, `cargo test --workspace`. `build-windows` (Windows, только не-PR): `tauri build --no-bundle`, `cargo build --release -p wingui-helper`, проверка наличия `win-package-hub.exe`, `win-package-hub-helper.exe`, WinMD |
 | `.github/workflows/release-prepare.yml` | `push` в `main`, `workflow_dispatch` | Запускает `scripts/release/prepare_release.py`: бампит версию во всех файлах, дописывает `CHANGELOG.md`, пушит `release/vX.Y.Z` и открывает/обновляет PR (старые открытые `release/v*` PR закрывает как superseded) |
 | `.github/workflows/release-tag.yml` | `workflow_run` CI (завершён успешно, ветка `main`), `workflow_dispatch` | Читает версию из `Cargo.toml`; если тега `vX.Y.Z` нет — создаёт аннотированный тег и пушит; затем вызывает `Release` как reusable workflow. Тег, запушенный через `GITHUB_TOKEN`, не запускает другие workflow, поэтому вызов явный |
-| `.github/workflows/release.yml` | `push` тегов `v*`, `workflow_dispatch`, `workflow_call` | Собирает release-версию `wingui.exe` (embedded frontend) и `wingui-helper.exe`, проверяет совпадение версий в манифестах, извлекает release notes из `CHANGELOG.md`, пакует `wingui-X.Y.Z-windows-x64.zip` (exe, helper, WinMD, README, CHANGELOG) и `SHA256SUMS.txt`, создаёт/обновляет GitHub Release |
+| `.github/workflows/release.yml` | `push` тегов `v*`, `workflow_dispatch`, `workflow_call` | Собирает release-версию `win-package-hub.exe` (embedded frontend) и `win-package-hub-helper.exe`, проверяет совпадение версий в манифестах, извлекает release notes из `CHANGELOG.md`, пакует `win-package-hub-X.Y.Z-windows-x64.zip` (exe, helper, WinMD, README, CHANGELOG; artifact `win-package-hub-windows-x64`, release notes artifact `win-package-hub-release-notes`, заголовок релиза `win-package-hub vX.Y.Z`) и `SHA256SUMS.txt`, создаёт/обновляет GitHub Release |
 
 `.github/dependabot.yml` добавляет еженедельные PR для Cargo, npm (`apps/desktop`) и GitHub Actions.
 
@@ -81,7 +81,7 @@ gh workflow run "Release" --ref main -f tag=v0.2.0 -f draft=true
 gh workflow run "Release" --ref main -f draft=true
 
 # 5. Обычный git-тег (альтернатива Release Tag)
-git tag -a v0.2.0 -m "wingui v0.2.0"
+git tag -a v0.2.0 -m "win-package-hub v0.2.0"
 git push origin v0.2.0   # запустит Release (push: tags)
 ```
 
@@ -99,10 +99,10 @@ python scripts/release/extract_notes.py --version 0.1.0 --output release-notes.m
 
 ## Артефакты релиза
 
-`wingui-<version>-windows-x64.zip`:
+`win-package-hub-<version>-windows-x64.zip`:
 
-- `wingui.exe` — Tauri-приложение (embedded frontend);
-- `wingui-helper.exe` — elevated helper (манифест `requireAdministrator`);
+- `win-package-hub.exe` — Tauri-приложение (embedded frontend);
+- `win-package-hub-helper.exe` — elevated helper (манифест `requireAdministrator`);
 - `Microsoft.Management.Deployment.winmd` — обязателен рядом с обоими exe для COM-маршалинга winget;
 - `README.md`, `CHANGELOG.md`.
 
@@ -118,12 +118,12 @@ python scripts/release/extract_notes.py --version 0.1.0 --output release-notes.m
 4. **Первая публикация**: запушьте репозиторий в `main` с версией `0.1.0` в `Cargo.toml` и `CHANGELOG.md` (секция `## [0.1.0]`). CI пройдёт → `Release Tag` создаст `v0.1.0` → `Release` опубликует первый релиз. `Release Prepare` на этом push ничего не откроет, потому что версия ещё не тегирована.
 5. **Секреты подписи (пока не подключены)**:
    - `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` уже прокидываются в шаг сборки desktop — начнут действовать после подключения `tauri-plugin-updater` (обновление подписи/манифеста).
-   - Authenticode-подпись `wingui.exe` и `wingui-helper.exe`: добавьте шаг `signtool sign ...` в `release.yml` перед `Stage package` (потребуются секреты сертификата, например `WINDOWS_CERTIFICATE_BASE64` / `WINDOWS_CERTIFICATE_PASSWORD`). Сейчас релизы **неподписанные**.
+   - Authenticode-подпись `win-package-hub.exe` и `win-package-hub-helper.exe`: добавьте шаг `signtool sign ...` в `release.yml` перед `Stage package` (потребуются секреты сертификата, например `WINDOWS_CERTIFICATE_BASE64` / `WINDOWS_CERTIFICATE_PASSWORD`). Сейчас релизы **неподписанные**.
    - AUMID/ярлык для Windows-уведомлений появится вместе с установщиком (T6.1): portable-запуск может не показывать тосты ОС.
 
 ## Ограничения и заметки
 
 - `build-windows` в CI пропускается на `pull_request` (чтобы не тратить время), но выполняется на push в `main`; release-сборка всегда собирает заново.
-- Бинарники в релизе собираются подписанными только после добавления шагов подписи; WinMD обязателен в архиве — без него `wingui.exe`/`wingui-helper.exe` не смогут активировать COM-классы winget (`0x80073D54`).
+- Бинарники в релизе собираются подписанными только после добавления шагов подписи; WinMD обязателен в архиве — без него `win-package-hub.exe`/`win-package-hub-helper.exe` не смогут активировать COM-классы winget (`0x80073D54`).
 - NSIS-установщик (T6.1) пока не собирается (`bundle.active=false` в `tauri.conf.json`); когда будет включён, добавьте в `release.yml` шаг `npm run tauri -- build` с бандлом и приложите installer к релизу.
 - Закрытые/устаревшие `release/v*` PR автоматически закрываются скриптом при создании нового.

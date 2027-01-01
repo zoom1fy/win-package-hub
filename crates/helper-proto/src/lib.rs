@@ -1,4 +1,4 @@
-//! Wire protocol of the `wingui-helper` elevated helper (architecture §7).
+//! Wire protocol of the `win-package-hub-helper` elevated helper (architecture §7).
 //!
 //! The crate is self-contained: it knows nothing about `wingui-core`, the
 //! Windows API or the IPC transport. It provides:
@@ -50,7 +50,7 @@ pub const MAX_FRAME_LEN: u32 = 1_048_576;
 pub const PIPE_NAME_PREFIX: &str = r"\\.\pipe\";
 
 /// Default helper pipe name (without the [`PIPE_NAME_PREFIX`] prefix).
-pub const DEFAULT_PIPE_NAME: &str = "wingui-helper";
+pub const DEFAULT_PIPE_NAME: &str = "win-package-hub-helper";
 
 /// Default helper idle timeout in seconds (10 minutes, architecture §2/§7).
 pub const DEFAULT_IDLE_TIMEOUT_SECS: u64 = 600;

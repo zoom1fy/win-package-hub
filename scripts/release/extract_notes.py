@@ -26,7 +26,7 @@ def extract_section(changelog: str, version: str) -> str:
     section = section.strip()
     if not section:
         return ""
-    return f"## wingui v{version}\n\n{section}\n"
+    return f"## win-package-hub v{version}\n\n{section}\n"
 
 
 def main(argv: list[str] | None = None) -> int:

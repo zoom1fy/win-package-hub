@@ -1,19 +1,19 @@
-//! Build script of `wingui-helper.exe`.
+//! Build script of `win-package-hub-helper.exe`.
 //!
 //! 1. Embeds `helper.manifest` (requireAdministrator, dpiAware) into
-//!    `wingui-helper.exe`. `embed_resource::compile` links the compiled
+//!    `win-package-hub-helper.exe`. `embed_resource::compile` links the compiled
 //!    resource only into binary targets (`cargo:rustc-link-arg-bins`), so
 //!    library and integration-test binaries stay executable without elevation.
 //!    `compile` also finds `rc.exe` from the Windows SDK on its own.
 //! 2. Copies `Microsoft.Management.Deployment.winmd` (pinned
 //!    `Microsoft.WindowsPackageManager.ComInterop` 1.29.380) next to
-//!    `wingui-helper.exe` in `target/<profile>/`. `WingetProvider` needs the
+//!    `win-package-hub-helper.exe` in `target/<profile>/`. `WingetProvider` needs the
 //!    WinMD in the executable directory for Metadata-Based Marshaling of the
 //!    out-of-proc winget COM interfaces; without it COM activation fails with
 //!    `0x80073D54` (`winmd_missing`).
 //!
-//! The T6.1 installer must ship the same WinMD next to `wingui-helper.exe`
-//! (and next to `wingui.exe`, which also uses `WingetProvider`).
+//! The T6.1 installer must ship the same WinMD next to `win-package-hub-helper.exe`
+//! (and next to `win-package-hub.exe`, which also uses `WingetProvider`).
 
 use std::env;
 use std::fs;
@@ -29,7 +29,7 @@ fn main() {
     println!("cargo:rerun-if-changed=helper.manifest");
     if let Err(err) = embed_resource::compile("helper.rc", embed_resource::NONE).manifest_required()
     {
-        panic!("failed to embed helper.manifest into wingui-helper.exe: {err}");
+        panic!("failed to embed helper.manifest into win-package-hub-helper.exe: {err}");
     }
 
     let manifest_dir =

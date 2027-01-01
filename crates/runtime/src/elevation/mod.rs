@@ -1,7 +1,7 @@
 //! Elevated helper broker (T4.2).
 //!
 //! Machine-scope mutations (`InstallRequest`/`UninstallRequest`/`UpgradeRequest` with
-//! `InstallScope::Machine`) are executed by `wingui-helper.exe`, a separate elevated process
+//! `InstallScope::Machine`) are executed by `win-package-hub-helper.exe`, a separate elevated process
 //! that talks to the runtime over a named pipe using [`helper_proto`] frames. This module
 //! contains:
 //!
@@ -134,7 +134,7 @@ impl Default for ElevationConfig {
 /// Parameters of one elevated helper launch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelperLaunchRequest {
-    /// Named pipe the helper must create (`wingui-helper-<pid>-<random>`).
+    /// Named pipe the helper must create (`win-package-hub-helper-<pid>-<random>`).
     pub pipe_name: String,
     /// 64 hex character nonce binding the pipe connection to this launch.
     pub nonce: String,
@@ -193,7 +193,7 @@ pub trait HelperProcess: Send + Sync {
 }
 
 /// Factory of helper connections. Injected into [`ElevationBroker`] so tests can use a fake
-/// transport without launching `wingui-helper.exe`.
+/// transport without launching `win-package-hub-helper.exe`.
 #[async_trait]
 pub trait HelperTransport: Send + Sync {
     /// Launches the helper and connects to its pipe. The returned connection is **not**

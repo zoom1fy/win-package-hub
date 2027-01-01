@@ -6,7 +6,7 @@
 //! Run with:
 //!
 //! ```powershell
-//! $env:WINGUI_TEST_WINGET='1'
+//! $env:WPH_TEST_WINGET='1'
 //! cargo test -p wingui-desktop --test winget_live -- --ignored --nocapture
 //! ```
 //!
@@ -57,10 +57,10 @@ fn ensure_winmd_next_to_test_exe() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires installed winget and WINGUI_TEST_WINGET=1; read-only"]
+#[ignore = "requires installed winget and WPH_TEST_WINGET=1; read-only"]
 async fn winget_provider_live_through_desktop_commands() {
-    if std::env::var("WINGUI_TEST_WINGET").as_deref() != Ok("1") {
-        println!("skip: set WINGUI_TEST_WINGET=1 to run the live desktop winget test");
+    if std::env::var("WPH_TEST_WINGET").as_deref() != Ok("1") {
+        println!("skip: set WPH_TEST_WINGET=1 to run the live desktop winget test");
         return;
     }
     let started = Instant::now();

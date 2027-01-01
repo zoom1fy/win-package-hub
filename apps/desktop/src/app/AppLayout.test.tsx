@@ -164,14 +164,14 @@ describe("AppLayout sidebar", () => {
         helper_state: {
           state: "unavailable",
           code: "helper_not_found",
-          message: "wingui-helper.exe not found",
+          message: "win-package-hub-helper.exe not found",
         },
       }),
     );
     renderLayout();
     const unavailable = screen.getByRole("link", { name: /Помощник недоступен/ });
     expect(unavailable).toHaveAttribute("href", "/sources");
-    expect(unavailable).toHaveAttribute("title", "wingui-helper.exe not found");
+    expect(unavailable).toHaveAttribute("title", "win-package-hub-helper.exe not found");
     expect(within(unavailable).getByText("helper_not_found")).toBeInTheDocument();
     expect(unavailable.querySelector(".helper-indicator__icon")).not.toBeNull();
   });
@@ -214,7 +214,7 @@ describe("AppLayout sidebar", () => {
 
     const brand = container.querySelector<HTMLElement>(".sidebar__brand");
     expect(brand).not.toBeNull();
-    expect(brand).toHaveTextContent("wingui");
+    expect(brand).toHaveTextContent("win-package-hub");
     expect(brand).toHaveTextContent("консоль пакетов");
     expect(screen.getByText("Рабочее пространство")).toBeInTheDocument();
 

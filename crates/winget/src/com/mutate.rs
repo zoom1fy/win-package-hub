@@ -35,7 +35,7 @@ use crate::mutation::{
 };
 
 /// `%TEMP%` subdirectory used when no explicit log path is supplied.
-const DEFAULT_LOG_DIR: &str = "wingui-poc-logs";
+const DEFAULT_LOG_DIR: &str = "win-package-hub-poc-logs";
 
 /// `E_ABORT`: returned by `GetResults()` for a cancelled WinRT async operation.
 const E_ABORT: i32 = 0x8000_4004u32 as i32;

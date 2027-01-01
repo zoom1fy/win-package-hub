@@ -1,4 +1,4 @@
-# Дизайн-код SIGNAL — wingui
+# Дизайн-код SIGNAL — win-package-hub
 
 > **«Тихие поверхности — громкий сигнал».**
 > 90% интерфейса — нейтральные тёплые «бумажные» поверхности (light) или глубокий графитовый
@@ -255,8 +255,21 @@
   точка-сигнал `circle` с заливкой `--brand-signal` (light — лайм, dark — чернила).
 - Тень/свечение плитки — `--brand-shadow` (в dark — мягкое лаймовое свечение).
 - В сайдбаре: 32px; на boot-экранах — 46px (радиус 13px).
-- Рядом: `wingui` — display 17px/650, `-0.02em`; tagline (`app.tagline`) — mono 10px,
+- Рядом: `win-package-hub` — display 15px/650, `-0.03em`, `white-space: nowrap` (длинное
+  имя должно помещаться в 236px сайдбар целиком); tagline (`app.tagline`) — mono 10px,
   uppercase, `0.12em`, `--text-muted`. RU-текст: «консоль пакетов», EN: «package console».
+
+### 5.1.1. Иконка приложения и трея
+
+- Файл `apps/desktop/src-tauri/icons/icon.ico` — мультиразмерная иконка (16, 20, 24, 32, 40,
+  48, 64, 128, 256 px; PNG-кадры внутри ICO), генерируется скриптом `scripts/gen-icons.ps1`.
+- Мотив SIGNAL: тёмная графитовая плитка со скруглёнными углами (`#0B0C0E` → `#131518`,
+  тонкая рамка/блик), лаймовая (`#C8F05A`) ломаная «W» с толстым stroke и round caps/joins
+  и маленькая лаймовая точка-сигнал. На 16–24px знак остаётся читаемым за счёт крупной «W».
+- Скрипт также сохраняет `icons/icon.png` (512), `icons/32x32.png`, `icons/128x128.png` и
+  превью `docs/screenshots/10-app-icon.png`. Та же иконка встроена в ресурсы
+  `win-package-hub-helper.exe` (`apps/elevated-helper/helper.rc`).
+- Tauri использует `icons/icon.ico` для окна и трея (`default_window_icon()`).
 
 ### 5.2. Sidebar и навигация
 
@@ -549,10 +562,11 @@
 | Бренд | `src/app/BrandMark.tsx` | Собственная SVG-марка: плитка + «W» + точка-сигнал (без `package`-иконки и внешних ассетов). |
 | Копирайт | `src/lib/i18n.ts` | `app.tagline`: «консоль пакетов» / «package console»; `nav.workspace`: «Рабочее пространство» / «Workspace». |
 | Страницы | `src/features/**`, `src/app/**`, `src/components/**` | Логика и DOM-классы сохранены; в `InstalledPage` поиск обёрнут через `wrapperClassName="toolbar__search"` вместо класса на `<input>`, чтобы тулбар управлял шириной поля. Остальные изменения — на уровне CSS-слоя. |
-| HTML | `apps/desktop/index.html` | `<title>wingui — package console</title>`, `meta name="theme-color"` для light/dark, `meta name="description"`. Без внешних ресурсов. |
+| HTML | `apps/desktop/index.html` | `<title>win-package-hub — package console</title>`, `meta name="theme-color"` для light/dark, `meta name="description"`. Без внешних ресурсов. |
 | Тесты | `src/app/AppLayout.test.tsx` | Добавлена проверка бренд-марки, tagline и метки «Рабочее пространство»; существующие проверки не удалены. |
 | Документ | `docs/design-code.md` | Этот файл. |
-| Скриншоты | `docs/screenshots/01-discover.png` … `09-installed-light.png` | Актуальные снимки тёмной и светлой тем (1280×820). |
+| Иконка | `scripts/gen-icons.ps1`, `apps/desktop/src-tauri/icons/icon.ico` | Графитовая плитка с лаймовой «W» и точкой-сигналом; мультиразмерный ICO + PNG-превью. |
+| Скриншоты | `docs/screenshots/01-discover.png` … `10-app-icon.png` | Актуальные снимки тёмной и светлой тем (1280×820) и превью иконки приложения. |
 
 ### Как продолжать
 
@@ -562,6 +576,6 @@
    `ErrorState`, `SkeletonList`, `Badge`, `Button` — они уже приведены к SIGNAL.
 3. Проверка после изменений: `npm run typecheck`, `npm run lint`, `npm run test -- --run`,
    `npm run build`; визуально — `npm run tauri -- build --debug --no-bundle`, запуск с
-   временным `WINGUI_DATA_DIR` и CDP-скриншоты в обеих темах на 1280×820 и 1000×680.
+   временным `WPH_DATA_DIR` и CDP-скриншоты в обеих темах на 1280×820 и 1000×680.
 4. Не забывайте про `prefers-reduced-motion` и `:focus-visible` для любых новых интерактивных
    элементов.

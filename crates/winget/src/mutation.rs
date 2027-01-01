@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// Installation or uninstallation scope.
 ///
 /// `Machine` maps to the COM `System` scope and normally requires elevation
-/// (in `wingui` it is executed by the elevated helper, not by the UI process).
+/// (in `win-package-hub` it is executed by the elevated helper, not by the UI process).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MutationScope {
     /// Let winget pick the default scope (COM `Any`).
@@ -53,7 +53,7 @@ pub struct MutationOptions {
     /// Value for `InstallOptions.SkipDependencies` (default `false`).
     pub skip_dependencies: bool,
     /// Explicit path for `InstallOptions.LogOutputPath`. When `None`, the client uses
-    /// `%TEMP%\wingui-poc-logs\<id>-<timestamp>-<seq>.log` and creates the directory.
+    /// `%TEMP%\win-package-hub-poc-logs\<id>-<timestamp>-<seq>.log` and creates the directory.
     pub log_path: Option<PathBuf>,
     /// Explicit JSON object for `InstallOptions.CorrelationData` (for example
     /// `{"job_id":"..."}`). When `None`, the client generates `{"job_id":"poc-<uuid v7>"}`.

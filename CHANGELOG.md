@@ -12,10 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Winget integration through the COM API (`Microsoft.Management.Deployment`): catalog search, package details, installed packages, available upgrades, install/uninstall/upgrade with progress and cancellation, CLI fallback for pin/export.
 - Tauri 2 desktop shell with typed IPC commands and generated TypeScript bindings; React/TypeScript UI with Discover, Installed, Updates, Activity/history/log viewer, Sources and Settings.
 - Read-only sources list and Discover source filter (search only `winget`/`msstore` or all sources).
-- Elevation helper (`wingui-helper.exe`): restricted named pipe, SID verification, machine-scope install/uninstall/upgrade routed through the helper with UAC on demand, helper state UI, admin retry and `helper_lost` recovery.
+- Elevation helper (`win-package-hub-helper.exe`): restricted named pipe, SID verification, machine-scope install/uninstall/upgrade routed through the helper with UAC on demand, helper state UI, admin retry and `helper_lost` recovery.
 - Real-data UX: ARP/MSIX records, unknown versions, source badges, Russian job titles, action-aware phase labels, completion toasts, package-agreement retry, completion notifications, tray icon with close-to-tray, single instance, exit confirmation for active jobs.
 - Diagnostics: rolling app logs, panic hook, retention pruning, diagnostics export via native save dialog, front-end error reporting.
-- CI and release automation: GitHub Actions for frontend/Rust checks and Windows build, automatic release PRs from Conventional Commits, automatic version tags after green CI on `main`, and Windows release artifacts (portable zip with `wingui.exe`, `wingui-helper.exe`, `Microsoft.Management.Deployment.winmd` and checksums).
+- CI and release automation: GitHub Actions for frontend/Rust checks and Windows build, automatic release PRs from Conventional Commits, automatic version tags after green CI on `main`, and Windows release artifacts (portable zip with `win-package-hub.exe`, `win-package-hub-helper.exe`, `Microsoft.Management.Deployment.winmd` and checksums).
+- SIGNAL design code (Paper & Signal / Ink & Signal themes, shell/sidebar, cards, tables, dialogs) and the product rename to `win-package-hub` with a matching graphite-and-lime application/tray icon, `win-package-hub.exe`/`win-package-hub-helper.exe` binaries, `com.winpackagehub.desktop` data directory, `WPH_*` environment variables and updated documentation/screenshots. Internal crate names remain `wingui-*`.
 
 ### Known limitations
 

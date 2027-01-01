@@ -1,6 +1,6 @@
 //! Scripted in-memory [`HelperTransport`] for elevation broker tests.
 //!
-//! No `wingui-helper.exe` is started and no UAC prompt is shown: every launch creates two
+//! No `win-package-hub-helper.exe` is started and no UAC prompt is shown: every launch creates two
 //! in-memory channels (client → server frames and server → client frames) and a fake
 //! process state, then runs the scripted helper behaviour on a Tokio task.
 #![allow(dead_code)]

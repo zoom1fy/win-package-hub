@@ -3,14 +3,14 @@ name = "wingui-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "wingui desktop shell: Tauri 2 adapter over wingui-runtime (DTO, commands, events)"
+description = "win-package-hub desktop shell: Tauri 2 adapter over wingui-runtime (DTO, commands, events)"
 
 [lib]
 name = "wingui_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[bin]]
-name = "wingui"
+name = "win-package-hub"
 path = "src/main.rs"
 
 [build-dependencies]
@@ -23,7 +23,7 @@ wingui-runtime = { path = "../../../crates/runtime" }
 # touches COM/CLI only when the background health check runs.
 wingui-winget = { path = "../../../crates/winget" }
 # FakeProvider is compiled in for development/demo runs selected with
-# WINGUI_FAKE_PROVIDER=1 (RuntimeMode::Fake). It is tiny and has no Windows-only code; T6.1
+# WPH_FAKE_PROVIDER=1 (RuntimeMode::Fake). It is tiny and has no Windows-only code; T6.1
 # may move it behind a cargo feature if the release installer should not carry it at all.
 wingui-testkit = { path = "../../../crates/testkit" }
 # `tray-icon` enables `tauri::tray::TrayIconBuilder` (system tray icon and menu).

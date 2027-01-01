@@ -5,7 +5,7 @@
 //! Run with:
 //!
 //! ```powershell
-//! $env:WINGUI_TEST_WINGET='1'
+//! $env:WPH_TEST_WINGET='1'
 //! cargo test -p wingui-runtime --test winget_live -- --ignored --nocapture
 //! ```
 //!
@@ -53,10 +53,10 @@ fn winget_id() -> ProviderId {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires installed winget and WINGUI_TEST_WINGET=1; read-only"]
+#[ignore = "requires installed winget and WPH_TEST_WINGET=1; read-only"]
 async fn winget_provider_live_through_app_service() {
-    if std::env::var("WINGUI_TEST_WINGET").as_deref() != Ok("1") {
-        println!("skip: set WINGUI_TEST_WINGET=1 to run the live winget integration test");
+    if std::env::var("WPH_TEST_WINGET").as_deref() != Ok("1") {
+        println!("skip: set WPH_TEST_WINGET=1 to run the live winget integration test");
         return;
     }
     let started = Instant::now();

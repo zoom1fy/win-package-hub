@@ -8,14 +8,14 @@ use std::time::Duration;
 use super::{HelperConnection, HelperLaunchError, HelperTransport};
 
 /// Environment variable overriding the helper executable path.
-pub const HELPER_PATH_ENV: &str = "WINGUI_HELPER_PATH";
-/// File name of the helper executable shipped next to `wingui.exe`.
-pub const HELPER_EXE_NAME: &str = "wingui-helper.exe";
+pub const HELPER_PATH_ENV: &str = "WPH_HELPER_PATH";
+/// File name of the helper executable shipped next to `win-package-hub.exe`.
+pub const HELPER_EXE_NAME: &str = "win-package-hub-helper.exe";
 
 /// Resolves the helper executable path.
 ///
-/// `WINGUI_HELPER_PATH` (when set and not blank) wins; otherwise
-/// `<directory of current_exe>/wingui-helper.exe`.
+/// `WPH_HELPER_PATH` (when set and not blank) wins; otherwise
+/// `<directory of current_exe>/win-package-hub-helper.exe`.
 pub fn resolve_helper_path(env_override: Option<&OsStr>, current_exe_dir: &Path) -> PathBuf {
     match env_override {
         Some(value) if !value.to_string_lossy().trim().is_empty() => PathBuf::from(value),
@@ -23,16 +23,16 @@ pub fn resolve_helper_path(env_override: Option<&OsStr>, current_exe_dir: &Path)
     }
 }
 
-/// Builds the unique pipe name `wingui-helper-<pid>-<16 hex chars>`.
+/// Builds the unique pipe name `win-package-hub-helper-<pid>-<16 hex chars>`.
 pub fn build_pipe_name(pid: u32, random_hex: &str) -> String {
     let suffix: String = random_hex.chars().take(16).collect();
-    format!("wingui-helper-{pid}-{suffix}")
+    format!("win-package-hub-helper-{pid}-{suffix}")
 }
 
 /// Builds the helper command-line arguments.
 ///
 /// The client never passes `--no-client-name-check`: the helper keeps its default
-/// `wingui.exe` client image check. The helper's default idle timeout (600 s) is used.
+/// `win-package-hub.exe` client image check. The helper's default idle timeout (600 s) is used.
 pub fn build_helper_args(
     pipe_name: &str,
     nonce: &str,
@@ -91,14 +91,14 @@ mod windows_impl {
     /// Default retry interval while polling for the helper pipe after launch.
     pub const CONNECT_RETRY_INTERVAL: Duration = Duration::from_millis(200);
 
-    /// Production transport: launches `wingui-helper.exe` elevated through
+    /// Production transport: launches `win-package-hub-helper.exe` elevated through
     /// `ShellExecuteExW runas` and connects to its named pipe.
     #[derive(Debug, Clone)]
     pub struct PipeHelperTransport {
         /// Delay between pipe connection attempts after the process was launched.
         pub retry_interval: Duration,
-        /// Explicit helper executable path; `None` resolves `WINGUI_HELPER_PATH` or the
-        /// executable next to `wingui.exe` on every launch.
+        /// Explicit helper executable path; `None` resolves `WPH_HELPER_PATH` or the
+        /// executable next to `win-package-hub.exe` on every launch.
         pub helper_path: Option<PathBuf>,
     }
 
@@ -307,18 +307,18 @@ mod tests {
 
     #[test]
     fn helper_path_prefers_env_override_and_falls_back_next_to_exe() {
-        let dir = Path::new(r"C:\Program Files\wingui");
+        let dir = Path::new(r"C:\Program Files\win-package-hub");
         assert_eq!(
             resolve_helper_path(None, dir),
-            PathBuf::from(r"C:\Program Files\wingui\wingui-helper.exe")
+            PathBuf::from(r"C:\Program Files\win-package-hub\win-package-hub-helper.exe")
         );
         assert_eq!(
             resolve_helper_path(Some(OsStr::new("   ")), dir),
-            PathBuf::from(r"C:\Program Files\wingui\wingui-helper.exe")
+            PathBuf::from(r"C:\Program Files\win-package-hub\win-package-hub-helper.exe")
         );
         assert_eq!(
-            resolve_helper_path(Some(OsStr::new(r"D:\dev\wingui-helper.exe")), dir),
-            PathBuf::from(r"D:\dev\wingui-helper.exe")
+            resolve_helper_path(Some(OsStr::new(r"D:\dev\win-package-hub-helper.exe")), dir),
+            PathBuf::from(r"D:\dev\win-package-hub-helper.exe")
         );
     }
 
@@ -327,15 +327,18 @@ mod tests {
         let random = "0123456789abcdef".repeat(4);
         assert_eq!(
             build_pipe_name(4242, &random),
-            "wingui-helper-4242-0123456789abcdef"
+            "win-package-hub-helper-4242-0123456789abcdef"
         );
-        assert_eq!(build_pipe_name(1, "abcdef"), "wingui-helper-1-abcdef");
+        assert_eq!(
+            build_pipe_name(1, "abcdef"),
+            "win-package-hub-helper-1-abcdef"
+        );
     }
 
     #[test]
     fn helper_args_match_the_helper_cli() {
         let args = build_helper_args(
-            "wingui-helper-1-abc",
+            "win-package-hub-helper-1-abc",
             &"ab".repeat(32),
             "0.1.0",
             "S-1-5-21-1-2-3-1001",
@@ -344,7 +347,7 @@ mod tests {
             args,
             vec![
                 "--pipe-name",
-                "wingui-helper-1-abc",
+                "win-package-hub-helper-1-abc",
                 "--nonce",
                 &"ab".repeat(32),
                 "--app-version",

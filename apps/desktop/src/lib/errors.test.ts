@@ -45,7 +45,7 @@ describe("provider status reasons", () => {
 
   it("gives concrete guidance for winmd_missing, app_installer_missing and no_usable_sources", () => {
     expect(describeProviderReason("winmd_missing")).toContain("winmd");
-    expect(describeProviderReasonHint("winmd_missing")).toMatch(/wingui\.exe/);
+    expect(describeProviderReasonHint("winmd_missing")).toMatch(/win-package-hub\.exe/);
     expect(describeProviderReasonHint("winmd_missing")).toMatch(/Переустановите|пересоберите/);
 
     expect(describeProviderReason("app_installer_missing")).toBe(
@@ -108,7 +108,7 @@ describe("describeError", () => {
     const uac = describeCodeOnly("helper_uac_declined");
     expect(uac.title).toContain("UAC");
     expect(uac.hint).toMatch(/правами администратора/);
-    expect(describeCodeOnly("helper_not_found").hint).toMatch(/wingui-helper\.exe/);
+    expect(describeCodeOnly("helper_not_found").hint).toMatch(/win-package-hub-helper\.exe/);
     expect(describeCodeOnly("helper_version_mismatch").hint).toMatch(/Перезапустите|переустановите/);
     expect(describeCodeOnly("helper_busy", true).retryable).toBe(true);
     expect(describeCodeOnly("helper_connect_timeout", true).retryable).toBe(true);
@@ -140,7 +140,7 @@ describe("describeError", () => {
       expect(info.hint).toMatch(/[А-Яа-яЁё]/);
     }
     expect(describeHelperCode("helper_uac_declined").hint).toContain("Запрос UAC был отклонён");
-    expect(describeHelperCode("helper_not_found").hint).toMatch(/wingui-helper\.exe/);
+    expect(describeHelperCode("helper_not_found").hint).toMatch(/win-package-hub-helper\.exe/);
     expect(describeHelperCode("helper_version_mismatch").hint).toMatch(/[Вв]ерсия/);
     expect(describeHelperCode("helper_lost").hint).toMatch(/запустит помощника заново/);
     expect(describeHelperCode(null)).toEqual({

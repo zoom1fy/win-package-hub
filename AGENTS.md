@@ -1,8 +1,9 @@
-# AGENTS.md — правила работы в репозитории `wingui`
+# AGENTS.md — правила работы в репозитории `win-package-hub`
 
 ## Что это
 
-`wingui` — визуальная оболочка для winget на Windows: Tauri 2 (React + TypeScript) + Rust-ядро.
+`win-package-hub` (репозиторий исторически называется `wingui`) — визуальная оболочка для
+winget на Windows: Tauri 2 (React + TypeScript) + Rust-ядро.
 Целевая архитектура: `docs/architecture.md`. План реализации: `docs/implementation-plan.md`.
 
 ## Границы
@@ -18,9 +19,10 @@
 
 ## Технические правила
 
-- Rust: edition 2021, workspace. Имена крейтов: `wingui-core`, `wingui-runtime`,
-  `wingui-winget`, `wingui-helper-proto`, `wingui-platform-win`, `wingui-testkit`.
-  Бинари: `wingui` (Tauri), `wingui-helper`, `winget-poc`.
+- Rust: edition 2021, workspace. Внутренние имена крейтов сохранены исторически:
+  `wingui-core`, `wingui-runtime`, `wingui-winget`, `wingui-helper-proto`,
+  `wingui-platform-win`, `wingui-testkit`, `wingui-desktop`, `wingui-helper`.
+  Пользовательские бинари: `win-package-hub` (Tauri), `win-package-hub-helper`, `winget-poc`.
 - `core` не зависит от IO, Tauri, Windows API. `runtime` не знает деталей COM и React.
   `apps/desktop/src-tauri` — тонкий адаптер (DTO, команды, события).
 - Ошибки: типизированные (`ProviderError`, `AppError`), в IPC — `ApiError { code, message,

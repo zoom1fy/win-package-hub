@@ -117,7 +117,7 @@ jobs:
           shared-key: windows-rust
 
       # Updater signing is optional until tauri-plugin-updater is configured (T5.4).
-      # Authenticode signing of wingui.exe/wingui-helper.exe can be added here before
+      # Authenticode signing of win-package-hub.exe/win-package-hub-helper.exe can be added here before
       # packaging (see docs/releasing.md); unsigned builds are produced by default.
       - name: Build desktop application (embedded frontend)
         working-directory: apps/desktop
@@ -136,8 +136,8 @@ jobs:
         run: |
           $stage = "staging/package"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item target/release/wingui.exe $stage
-          Copy-Item target/release/wingui-helper.exe $stage
+          Copy-Item target/release/win-package-hub.exe $stage
+          Copy-Item target/release/win-package-hub-helper.exe $stage
           Copy-Item target/release/Microsoft.Management.Deployment.winmd $stage
           Copy-Item README.md, CHANGELOG.md $stage
           Get-ChildItem $stage | Select-Object Name, Length
@@ -148,9 +148,9 @@ jobs:
       - name: Upload Windows package
         uses: actions/upload-artifact@v4
         with:
-          name: wingui-windows-x64
+          name: win-package-hub-windows-x64
           # Wildcard uploads the files at the artifact root, so the publish job
-          # gets package/wingui.exe, package/wingui-helper.exe, ... directly.
+          # gets package/win-package-hub.exe, package/win-package-hub-helper.exe, ... directly.
           path: staging/package/*
           if-no-files-found: error
           retention-days: 7
@@ -158,7 +158,7 @@ jobs:
       - name: Upload release notes
         uses: actions/upload-artifact@v4
         with:
-          name: wingui-release-notes
+          name: win-package-hub-release-notes
           path: staging/release-notes.md
           if-no-files-found: error
           retention-days: 7
@@ -173,13 +173,13 @@ jobs:
       - name: Download Windows package
         uses: actions/download-artifact@v4
         with:
-          name: wingui-windows-x64
+          name: win-package-hub-windows-x64
           path: package
 
       - name: Download release notes
         uses: actions/download-artifact@v4
         with:
-          name: wingui-release-notes
+          name: win-package-hub-release-notes
           path: notes
 
       - name: Create zip archive and checksums
@@ -187,7 +187,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ needs.build-windows.outputs.version }}"
-          FOLDER="wingui-${VERSION}-windows-x64"
+          FOLDER="win-package-hub-${VERSION}-windows-x64"
           mv package "$FOLDER"
           zip -r "${FOLDER}.zip" "$FOLDER"
           sha256sum "${FOLDER}.zip" > SHA256SUMS.txt
@@ -205,7 +205,7 @@ jobs:
           TARGET_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ZIP="wingui-${VERSION}-windows-x64.zip"
+          ZIP="win-package-hub-${VERSION}-windows-x64.zip"
           EXTRA_ARGS=()
           if [ "$DRAFT" = "true" ]; then EXTRA_ARGS+=(--draft); fi
           case "$TAG" in *-*) EXTRA_ARGS+=(--prerelease);; esac
@@ -214,11 +214,11 @@ jobs:
             echo "Release $TAG already exists; uploading artifacts with --clobber"
             gh release upload "$TAG" "$ZIP" SHA256SUMS.txt --clobber
             if [ -s notes/release-notes.md ]; then
-              gh release edit "$TAG" --title "wingui $TAG" --notes-file notes/release-notes.md
+              gh release edit "$TAG" --title "win-package-hub $TAG" --notes-file notes/release-notes.md
             fi
           else
-            create_args=(--title "wingui $TAG")
-            edit_args=(--title "wingui $TAG")
+            create_args=(--title "win-package-hub $TAG")
+            edit_args=(--title "win-package-hub $TAG")
             if [ -s notes/release-notes.md ]; then
               create_args+=(--notes-file notes/release-notes.md)
               edit_args+=(--notes-file notes/release-notes.md)

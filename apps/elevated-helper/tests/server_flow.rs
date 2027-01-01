@@ -31,7 +31,10 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const FAKE_PROVIDER_VERSION: &str = "1.0.0-fake";
 
 fn unique_pipe_name(tag: &str) -> String {
-    format!("wingui-helper-test-{tag}-{}", Uuid::new_v4().simple())
+    format!(
+        "win-package-hub-helper-test-{tag}-{}",
+        Uuid::new_v4().simple()
+    )
 }
 
 fn current_sid() -> String {
@@ -1172,7 +1175,7 @@ async fn client_name_check_accepts_current_exe_and_rejects_other() {
     let nonce = generate_nonce();
     let fake = Arc::new(FakeProvider::demo());
     let config = HelperConfig {
-        require_client_name: Some("wingui.exe".to_owned()),
+        require_client_name: Some("win-package-hub.exe".to_owned()),
         ..test_config(&pipe_name, &nonce, Duration::from_secs(30))
     };
     let (server_task, shutdown_tx) = spawn_server(config, &fake);

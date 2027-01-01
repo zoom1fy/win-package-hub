@@ -3,7 +3,7 @@
 //! The helper generates a 256-bit random nonce, passes it to the elevated
 //! process on the command line and validates the first frame (`Hello`)
 //! against it. The nonce binds a pipe connection to the specific launch
-//! request issued by `wingui.exe`: another local process that connects to the
+//! request issued by `win-package-hub.exe`: another local process that connects to the
 //! pipe without knowing the nonce is rejected.
 //!
 //! Rules enforced by [`validate_hello`] (and

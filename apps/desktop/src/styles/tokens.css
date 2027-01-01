@@ -1,4 +1,4 @@
-/* wingui — SIGNAL design tokens.
+/* win-package-hub — SIGNAL design tokens.
    "Paper & Signal" (light, default) and "Ink & Signal" (dark) are resolved by lib/theme.ts
    and written to <html data-theme="...">. Every legacy token name is kept so components
    written against the old palette keep working; SIGNAL additions live next to them. */

@@ -1,4 +1,9 @@
-# План реализации `wingui`
+# План реализации `win-package-hub`
+
+> Приложение переименовано в `win-package-hub`; внутренние имена Rust-крейтов сохранены
+> исторически (`wingui-*`). Исторические записи ниже могут упоминать прежнее имя репозитория
+> и бинарников (`wingui.exe`); актуальные пользовательские имена — `win-package-hub.exe`,
+> `win-package-hub-helper.exe`, env `WPH_*`.
 
 Основа: `docs/architecture.md`. Репозиторий: `C:\Users\Ivan\Desktop\wingui`.
 Дата старта: 2026-12-31.
@@ -82,7 +87,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   server/client в `platform-win` и интеграционный тест «клиент ↔ сервер» в одном
   процессе/без elevation (для запуска elevated-версии нужен UAC — manual). Проверить
   `ShellExecuteExW runas` обёртку компиляцией и unit-тестом аргументов; реальный запуск
-  `wingui-helper.exe` пометить manual.
+  `win-package-hub-helper.exe` пометить manual.
 - **Файлы:** `crates/helper-proto/**`, `crates/platform-win/**`, `apps/elevated-helper/**`
   (минимальный сервер), `docs/poc-helper.md`.
 - **Проверка:** `cargo test -p wingui-helper-proto -p wingui-platform-win`,
@@ -131,7 +136,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   `list_installed`, `list_upgrades`, `submit_job`, `cancel_job`, `cancel_batch`,
   `retry_job`, `list_jobs`, `list_history`, `get_job_log`), event pump
   `broadcast → app.emit("app://event")` с `ResyncRequired` при лаге. Feature/env
-  `WINGUI_FAKE_PROVIDER=1` (или cargo feature) включает FakeProvider с демо-данными и
+  `WPH_FAKE_PROVIDER=1` (или cargo feature) включает FakeProvider с демо-данными и
   искусственными задержками. Настроить capabilities/CSP, скрытое окно до `ui_ready`.
   Rust-тесты DTO/ошибок/команд (без запуска окна).
 - **Файлы:** `apps/desktop/src-tauri/**` (кроме фронтенда), при необходимости
@@ -173,7 +178,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
   `search`, `details`, `installed`, `upgrades`, `sources` (list, connect/agreements,
   refresh), маппинг ошибок, нормализацию прогресса, `Capabilities`. Провайдер реализует
   `PackageProvider`; мутации пока возвращают `Unsupported`/заглушку до T3.1.
-  Контрактные read-only тесты под env `WINGUI_TEST_WINGET=1` (игнорируются по умолчанию).
+  Контрактные read-only тесты под env `WPH_TEST_WINGET=1` (игнорируются по умолчанию).
 - **Файлы:** `crates/winget/**`.
 - **Проверка:** unit-тесты; gated-тесты с реальным winget; `cargo run -p winget-poc`.
 - **Выход:** провайдер готов для runtime.
@@ -284,7 +289,7 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 - **Зависимости:** T0.4.
 - **Задача:** named pipe server/client (токеновая модель, DACL, impersonation/SID,
   проверка PID/подписи по возможности), `ShellExecuteExW runas` запуск, Job Object
-  обёртка, `wingui-helper.exe`: манифест `requireAdministrator`, pipe server с handshake
+  обёртка, `win-package-hub-helper.exe`: манифест `requireAdministrator`, pipe server с handshake
   (protocol/app_version/nonce), обработка `Install/Uninstall/Upgrade/Cancel/Ping/Shutdown`
   через `WingetProvider`, idle-таймаут, heartbeat, логи в ProgramData, ограничение размера
   кадра. Unit/integration тесты без elevation (in-process pipe/транспорт).
@@ -405,14 +410,14 @@ npm run typecheck; npm run lint; npm run test -- --run; npm run build
 | 2026-12-31 | T1.4 | frontend shell: typecheck/lint/build ok; 12 файлов / 66 тестов; dist собран; desktop cargo tests 28 ok | eecc0e2 |
 | 2026-12-31 | T1.5 | smoke: окно открывается, UI рендерится (скриншоты dev и embedded), provider Ready, бейдж обновлений 2, `ui_ready` вызывается, закрытие graceful (exit 0); исправлен devUrl/Vite host на 127.0.0.1 (Vite слушал ::1 → ERR_CONNECTION_REFUSED) | 05d68c1 |
 | 2026-12-31 | T4.1 | helper: 95 тестов (proto 29, platform-win 23, helper 43) passed; DACL/SID/impersonation/name-check; реальные мутации через WingetProvider в сервере (FakeProvider в тестах); WinMD и манифест на месте; clippy/fmt ok; UAC-смоук manual (T4.4) | 5f096a4 |
-| 2026-12-31 | T2.2 | desktop default → WingetProvider (fake по WINGUI_FAKE_PROVIDER=1); WinMD копируется рядом с wingui.exe (debug/release); ARP-id валидны (272 installed, 0 fail validate); live runtime+desktop tests ok (Ready 1.30.320, installed 272, upgrades 33, details ARP → not_found); core/winget/runtime/testkit/desktop tests + clippy/fmt ok; frontend 66 tests ok | 7bda988 |
+| 2026-12-31 | T2.2 | desktop default → WingetProvider (fake по WPH_FAKE_PROVIDER=1); WinMD копируется рядом с win-package-hub.exe (debug/release); ARP-id валидны (272 installed, 0 fail validate); live runtime+desktop tests ok (Ready 1.30.320, installed 272, upgrades 33, details ARP → not_found); core/winget/runtime/testkit/desktop tests + clippy/fmt ok; frontend 66 tests ok | 7bda988 |
 | 2026-12-31 | T4.2 | ElevationBroker + маршрутизация Machine-scope в helper: runtime 20 elevated tests + все 383+ workspace тестов зелёные (после правки 2 тестов дрейфа ARP-id), desktop 30, фронт 67; clippy/fmt ok; production-транспорт PipeHelperTransport, HelperState/HelperStateChanged, helper_stop/restart; UAC-смоук manual (T4.4) | 7adcb82 |
 | 2026-12-31 | T2.3 | фронт на реальных данных: 16 файлов / 107 тестов, typecheck/lint/build ok; реальный read-only smoke через CDP: провайдер Ready 1.30.320, Updates badge 33, Installed 272 (175 «Локальная запись»), поиск git → 50/truncated, детали Git.Git (81 версия), ошибка timeout с retry; ARP/Unknown UX исправлены | d2ef7f5 |
 | 2026-12-31 | T4.3 | helper UI: индикатор в sidebar, карточка в Sources (stop/restart), waiting_for_elevation (UAC) в JobCard/JobDock/ActiveJobInline, админ-ретрай для requires_elevation/helper_uac_declined, баннер helper_lost с обновлением списков/перезапуском, маппинг всех helper-кодов; 19 файлов / 157 тестов, typecheck/lint/build ok | ecd21e4 |
 | 2026-12-31 | T3.3 | тосты завершения single/batch с защитой от дублей/resync, «Повторить с принятием соглашений» (package; source — пояснение), upgrade-запросы из настроек, ARP без upgrade/install, копирование лога; 20 файлов / 186 тестов, typecheck/lint/build ok | 6527458 |
 | 2026-12-31 | T3.4 (прогон 1) | реальный UI smoke через CDP: отмена через UI (118 мс, пакет не установлен), install ripgrep 2.8 с, uninstall 259 мс, тосты/история/логи ок, очистка подтверждена; НАЙДЕН дефект: устаревший installed/upgrades в живой COM-сессии (лечится перезапуском) → T3.4a | 75f0ded |
 | 2026-12-31 | T3.4a + T3.4 | фикс: ComSession read-воркера сбрасывается FIFO-командой после любой мутации; gated live-тест 272→273→272 (40 с) и повторный UI-smoke без перезапуска (автообновление Installed/Discover ~7 с после тоста, очистка подтверждена); workspace 39 сьютов ok, clippy/fmt ok; T3.4 закрыт | 6ed555f |
-| 2026-12-31 | T5.5 | file-logging `<data_dir>/logs/wingui.log.*` + ротация 14 дн., panic hook, retention только терминальных job'ов (на старте и при смене настроек), диагностика (get/export через rfd, open_logs_folder, report_frontend_error) + секция в Settings; 399 passed / 0 failed, frontend 22 файла / 194 теста; clippy/fmt ok | 4eb8e36 |
+| 2026-12-31 | T5.5 | file-logging `<data_dir>/logs/win-package-hub.log.*` + ротация 14 дн., panic hook, retention только терминальных job'ов (на старте и при смене настроек), диагностика (get/export через rfd, open_logs_folder, report_frontend_error) + секция в Settings; 399 passed / 0 failed, frontend 22 файла / 194 теста; clippy/fmt ok | 4eb8e36 |
 | 2026-12-31 | T5.3 | tray (toggle/double-click, меню open/exit), close-to-tray, подтверждение выхода при активных job'ах (rfd), single-instance, уведомления Windows из Rust (job/батчи, только при скрытом/неактивном окне); 53 unit desktop + smoke 5 сценариев (close-to-tray, second instance 241 мс, exit 77 мс, confirm exit, notifications, tray clicks); workspace 39 сьютов ok, frontend 194 теста; manual: реальный тост/AUMID | см. `feat(tray)` |
 
 ---

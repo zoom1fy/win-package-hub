@@ -341,7 +341,7 @@ upgrade(&self, id: &str, source: Option<&str>, options: &MutationOptions, contex
 Риски и что учесть:
 
 - **Обязательный WinMD рядом с exe** в финальном установщике (Tauri-приложение и
-  `wingui-helper`, если он будет ходить в COM). Health check (§5.4 архитектуры) должен
+  `win-package-hub-helper`, если он будет ходить в COM). Health check (§5.4 архитектуры) должен
   проверять наличие `Microsoft.Management.Deployment.winmd` рядом с exe и давать понятную
   ошибку: `0x80073D54` без WinMD — «нет proxy/winmd», `REGDB_E_CLASSNOTREG` — нет App
   Installer. Иначе COM-путь будет «Unavailable» с неочевидной причиной.
@@ -446,7 +446,7 @@ winget 1.30.320, WinMD 1.29.380, medium IL, без UAC). Тестовый пак
   соответствующий флаг `true` (совместимость со старыми winget); у uninstall —
   `PackageUninstallMode`, `LogOutputPath`, `CorrelationData` и `PackageUninstallScope`
   (`IUninstallOptions2`) при scope != Any.
-- `LogOutputPath`: по умолчанию `%TEMP%\wingui-poc-logs\<id>-<unix_ms>-<seq>.log`
+- `LogOutputPath`: по умолчанию `%TEMP%\win-package-hub-poc-logs\<id>-<unix_ms>-<seq>.log`
   (каталог создаётся, путь абсолютный; `--log PATH` задаёт свой путь).
 - `CorrelationData`: по умолчанию `{"job_id":"poc-<uuid v7>"}`; переданный JSON
   проверяется `serde_json` (должен быть JSON-объект).
@@ -543,8 +543,8 @@ winget: `{"job_id":"poc-01a2cc54-acf1-740a-90a6-6d58e4914468"}`. События 
 (все — `Err(WingetError)`, код выхода 1).
 
 **`LogOutputPath`**: опция принимается COM-сервером без ошибки, путь передаётся
-абсолютным (`%TEMP%\wingui-poc-logs\BurntSushi.ripgrep.MSVC-<unix_ms>-<seq>.log`), но для
-portable zip-пакета winget **не создаёт файл лога**: каталог `%TEMP%\wingui-poc-logs`
+абсолютным (`%TEMP%\win-package-hub-poc-logs\BurntSushi.ripgrep.MSVC-<unix_ms>-<seq>.log`), но для
+portable zip-пакета winget **не создаёт файл лога**: каталог `%TEMP%\win-package-hub-poc-logs`
 существует (создан клиентом) и остался пустым после install и uninstall. Для portable
 пакетов установщик не запускается, поэтому лог winget не пишет; фактическое содержимое
 лога нужно проверить на installer-based пакете в VM (T3.1). `LogOutputPath` также не
@@ -619,7 +619,7 @@ portable zip-пакета winget **не создаёт файл лога**: ка
 - `winget-poc installed --limit 0 | Select-String 'BurntSushi|ripgrep'` → 0 совпадений;
 - в `%LOCALAPPDATA%\Microsoft\WinGet\Packages` и `…\WinGet\Links` записей
   `ripgrep`/`rg` не осталось; процессов `winget` не осталось;
-- пустой каталог `%TEMP%\wingui-poc-logs`, созданный клиентом, удалён;
+- пустой каталог `%TEMP%\win-package-hub-poc-logs`, созданный клиентом, удалён;
 - пакеты `sharkdp.fd`, `jqlang.jq`, `sharkdp.bat`, `mikefarah.yq` не устанавливались
   (проверено `winget list --id … --exact` — не найдены); существующие пакеты
   пользователя не обновлялись и не удалялись; machine-scope не использовался.

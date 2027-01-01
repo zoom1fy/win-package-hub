@@ -1,4 +1,4 @@
-# Архитектура `wingui`
+# Архитектура `win-package-hub`
 
 Статус: принято как целевая архитектура (реализуется поэтапно по `docs/implementation-plan.md`).
 Стек: Tauri 2, React + TypeScript + Vite, Rust (workspace).
@@ -12,7 +12,7 @@
 3. **Основные операции winget — через COM API** `Microsoft.Management.Deployment`.
    CLI `winget.exe` — точечно: pin, export, fallback.
 4. **UI никогда не работает от администратора.** Machine-scope мутации идут через
-   отдельный подписанный `wingui-helper.exe`, запускаемый по UAC on demand.
+   отдельный подписанный `win-package-hub-helper.exe`, запускаемый по UAC on demand.
 5. **События — снимки состояния и инвалидация**, с `seq`/`revision`; потеря события
    лечится `app_snapshot()` + resync.
 6. **Никаких произвольных путей/команд из WebView.** Диалоги файлов и запуск процессов —
@@ -21,7 +21,7 @@
 ## 2. Процессы
 
 ```
-wingui.exe (medium IL, Tauri)
+win-package-hub.exe (medium IL, Tauri)
   WebView2 (React/TS) ◄─ invoke / "app://event" ─► Tauri host (Rust)
   AppService: очередь, кэши, stores, EventBus, ElevationBroker
   provider-winget (COM actor) для чтения и user-scope мутаций
@@ -31,19 +31,21 @@ wingui.exe (medium IL, Tauri)
         │
   winget.exe (pin, export, fallback)
 
-wingui-helper.exe (high IL, headless, без Tauri/WebView)
+win-package-hub-helper.exe (high IL, headless, без Tauri/WebView)
   runtime + provider-winget + named pipe server
   только install/uninstall/upgrade по фиксированному протоколу; idle-таймаут 10 мин
 
 Storage:
-  %APPDATA%\wingui\settings.json
-  %LOCALAPPDATA%\wingui\data.db
-  %LOCALAPPDATA%\wingui\logs\{wingui.YYYY-MM-DD.log, jobs\<job_id>.log}
-  %LOCALAPPDATA%\wingui\cache\icons\
-  %PROGRAMDATA%\wingui\logs\{helper.log, installers\<job_id>.log}
+  %LOCALAPPDATA%\com.winpackagehub.desktop\settings.json
+  %LOCALAPPDATA%\com.winpackagehub.desktop\jobs.sqlite3
+  %LOCALAPPDATA%\com.winpackagehub.desktop\logs\{win-package-hub.log.YYYY-MM-DD, jobs\<job_id>.log}
+  %PROGRAMDATA%\win-package-hub\logs\{helper.log, installers\<job_id>.log}
 ```
 
-SQLite пишет только `wingui.exe`. Helper не трогает пользовательскую БД: стримит
+Каталог данных по умолчанию — `%LOCALAPPDATA%\com.winpackagehub.desktop` (identifier Tauri);
+его можно переопределить через `WPH_DATA_DIR`.
+
+SQLite пишет только `win-package-hub.exe`. Helper не трогает пользовательскую БД: стримит
 прогресс/логи клиенту, историю сохраняет клиент.
 
 ## 3. Workspace и зависимости
@@ -60,7 +62,7 @@ crates/
   testkit/        FakeProvider, сценарии, фикстуры
 apps/
   winget-poc/     CLI для проверки COM/CLI на реальной машине
-  elevated-helper/ wingui-helper.exe (requireAdministrator)
+  elevated-helper/ win-package-hub-helper.exe (requireAdministrator)
   desktop/
     src/          React + TS
     src-tauri/    команды, event pump, tray, DTO, capabilities
@@ -224,11 +226,11 @@ AppEvent { JobUpdated(JobSnapshot), BatchUpdated(BatchSnapshot), DataChanged { s
 
 | Операция | Где выполняется |
 |---|---|
-| чтение (search/details/installed/upgrades) | `wingui.exe` |
-| install/uninstall/upgrade, scope=User | `wingui.exe` |
+| чтение (search/details/installed/upgrades) | `win-package-hub.exe` |
+| install/uninstall/upgrade, scope=User | `win-package-hub.exe` |
 | install/uninstall/upgrade, scope=Machine | helper (UAC) |
 | scope=Any/Default и Unknown | локально; при `RequiresElevation` — ошибка с действием «Повторить от имени администратора» (новый job через helper) |
-| pin, export, import, sources, refresh sources | `wingui.exe` |
+| pin, export, import, sources, refresh sources | `win-package-hub.exe` |
 
 Запуск: pipe name + 256-битный nonce → `ShellExecuteExW` verb `runas` →
 handshake `Hello/HelloAck { protocol, app_version, nonce, helper_version, winget_version }`
@@ -238,12 +240,12 @@ handshake `Hello/HelloAck { protocol, app_version, nonce, helper_version, winget
 `Uninstall`, `Upgrade`, `Cancel`, `Ping`, `Shutdown`. Никаких произвольных команд,
 путей и аргументов.
 
-Безопасность: helper в `%ProgramFiles%\wingui\`, подписан, манифест
+Безопасность: helper в `%ProgramFiles%\win-package-hub\`, подписан, манифест
 `requireAdministrator`; pipe DACL для текущего пользователя/администраторов;
-`ImpersonateNamedPipeClient` + проверка SID/подписанного PID `wingui.exe`; nonce обязателен.
+`ImpersonateNamedPipeClient` + проверка SID/подписанного PID `win-package-hub.exe`; nonce обязателен.
 Реализация T4.2: брокер в `wingui-runtime` (`elevation/`) определяет `HelperState` и
 `HelperTransport` (production — `PipeHelperTransport` поверх `platform-win`: путь
-`WINGUI_HELPER_PATH` или `wingui-helper.exe` рядом с exe, pipe `wingui-helper-<pid>-<hex>`,
+`WPH_HELPER_PATH` или `win-package-hub-helper.exe` рядом с exe, pipe `win-package-hub-helper-<pid>-<hex>`,
 nonce, `--client-sid`, `launch_elevated` в `spawn_blocking`, подключение с дедлайном);
 handshake проверяет protocol и точное совпадение версии; отмена во время запуска
 терминирует поздно подключившийся helper; `AppService::shutdown` после остановки очереди
@@ -336,9 +338,9 @@ installer-лог — в файл; телеметрии по умолчанию �
   `tauri-driver` (по возможности).
 - CI: fmt, clippy `-D warnings`, `cargo test --workspace`, npm typecheck/lint/test/build,
   `tauri build` NSIS.
-- Установка per-machine в `%ProgramFiles%\wingui\`, Authenticode-подпись exe/установщика,
+- Установка per-machine в `%ProgramFiles%\win-package-hub\`, Authenticode-подпись exe/установщика,
   `tauri-plugin-updater` с подписанным манифестом; WebView2 bootstrapper.
-- Рядом с `wingui.exe` и `wingui-helper.exe` установщик кладёт
+- Рядом с `win-package-hub.exe` и `win-package-hub-helper.exe` установщик кладёт
   `Microsoft.Management.Deployment.winmd` (COM Metadata-Based Marshaling для winget; без него
   активация падает с `0x80073D54` / `winmd_missing`). В дереве сборки его копирует
   `apps/desktop/src-tauri/build.rs` (и `apps/winget-poc/build.rs`) в `target/<profile>/`.

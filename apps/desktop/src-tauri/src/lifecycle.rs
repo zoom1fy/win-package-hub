@@ -6,7 +6,7 @@
 //! * **Single instance** — `tauri-plugin-single-instance` forwards a second launch to the
 //!   running process, which then shows, restores and focuses the `main` window (also when it is
 //!   hidden in the tray); the second process exits immediately ([`on_second_instance`]).
-//! * **Tray** — a tray icon (`main-tray`) with the menu items «Открыть wingui» and «Выход».
+//! * **Tray** — a tray icon (`main-tray`) with the menu items «Открыть win-package-hub» and «Выход».
 //!   A single left click toggles the main window (visible → hide to tray, hidden → show and
 //!   focus); a double click always shows and focuses it. If the tray cannot be created the
 //!   application keeps working in window-only mode: close-to-tray is ignored and the window is
@@ -37,12 +37,12 @@ use crate::state::DesktopState;
 
 /// Id of the tray icon (`AppHandle::tray_by_id`).
 pub const TRAY_ID: &str = "main-tray";
-/// Menu id of the tray item «Открыть wingui».
+/// Menu id of the tray item «Открыть win-package-hub».
 pub const TRAY_MENU_OPEN: &str = "open";
 /// Menu id of the tray item «Выход».
 pub const TRAY_MENU_EXIT: &str = "exit";
 /// Tooltip of the tray icon.
-pub const TRAY_TOOLTIP: &str = "wingui";
+pub const TRAY_TOOLTIP: &str = "win-package-hub";
 /// Delay before a single left click on the tray icon toggles the window.
 ///
 /// Windows reports a double click as `Click(Up)`, `DoubleClick`, `Click(Up)`. Waiting briefly
@@ -50,7 +50,7 @@ pub const TRAY_TOOLTIP: &str = "wingui";
 /// so a double click only shows the window instead of toggling it twice.
 pub const TRAY_SINGLE_CLICK_DELAY: Duration = Duration::from_millis(250);
 /// Title of the native exit confirmation dialog.
-pub const EXIT_CONFIRM_TITLE: &str = "Выход из wingui";
+pub const EXIT_CONFIRM_TITLE: &str = "Выход из win-package-hub";
 /// Message of the native exit confirmation dialog.
 pub const EXIT_CONFIRM_MESSAGE: &str = "Есть активные операции. Остановить их и выйти?";
 
@@ -196,8 +196,14 @@ pub fn create_tray(app: &AppHandle) -> Result<(), String> {
         .default_window_icon()
         .cloned()
         .ok_or_else(|| "the default window icon is not available".to_owned())?;
-    let open_item = MenuItem::with_id(app, TRAY_MENU_OPEN, "Открыть wingui", true, None::<&str>)
-        .map_err(|error| error.to_string())?;
+    let open_item = MenuItem::with_id(
+        app,
+        TRAY_MENU_OPEN,
+        "Открыть win-package-hub",
+        true,
+        None::<&str>,
+    )
+    .map_err(|error| error.to_string())?;
     let exit_item = MenuItem::with_id(app, TRAY_MENU_EXIT, "Выход", true, None::<&str>)
         .map_err(|error| error.to_string())?;
     let separator = PredefinedMenuItem::separator(app).map_err(|error| error.to_string())?;
@@ -210,7 +216,7 @@ pub fn create_tray(app: &AppHandle) -> Result<(), String> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
-            TRAY_MENU_OPEN => show_main_window_logged(app, "tray menu «Открыть wingui»"),
+            TRAY_MENU_OPEN => show_main_window_logged(app, "tray menu «Открыть win-package-hub»"),
             TRAY_MENU_EXIT => request_exit(app),
             _ => {}
         })
@@ -265,7 +271,7 @@ fn handle_tray_icon_event(app: &AppHandle, event: TrayIconEvent, gate: &Arc<Tray
     }
 }
 
-/// Single-instance callback: a second launch of `wingui.exe` forwarded its arguments to this
+/// Single-instance callback: a second launch of `win-package-hub.exe` forwarded its arguments to this
 /// process and exited; show, restore and focus the `main` window (also when it is hidden in the
 /// tray).
 pub fn on_second_instance(app: &AppHandle, args: Vec<String>, cwd: String) {
@@ -611,7 +617,7 @@ mod tests {
         assert_eq!(TRAY_ID, "main-tray");
         assert_eq!(TRAY_MENU_OPEN, "open");
         assert_eq!(TRAY_MENU_EXIT, "exit");
-        assert_eq!(TRAY_TOOLTIP, "wingui");
+        assert_eq!(TRAY_TOOLTIP, "win-package-hub");
         assert!(TRAY_SINGLE_CLICK_DELAY >= Duration::from_millis(100));
         assert!(TRAY_SINGLE_CLICK_DELAY <= Duration::from_millis(500));
     }

@@ -6,12 +6,12 @@ import type { LanguageDto } from "../bindings";
 import { useSessionStore } from "../stores/session";
 
 export const ru = {
-  "app.name": "wingui",
+  "app.name": "win-package-hub",
   "app.tagline": "консоль пакетов",
-  "app.bootstrap.loading": "Запуск wingui…",
+  "app.bootstrap.loading": "Запуск win-package-hub…",
   "app.bootstrap.loadingHint": "Подключение к службе приложения",
   "app.bootstrap.errorTitle": "Не удалось запустить интерфейс",
-  "app.bootstrap.errorHint": "Не удалось получить состояние приложения от службы wingui.",
+  "app.bootstrap.errorHint": "Не удалось получить состояние приложения от службы win-package-hub.",
   "app.crash.title": "Что-то пошло не так",
   "app.crash.hint": "Интерфейс столкнулся с непредвиденной ошибкой. Подробности — ниже.",
   "app.crash.reload": "Перезагрузить интерфейс",
@@ -58,7 +58,7 @@ export const ru = {
   "discover.title": "Поиск пакетов",
   "discover.subtitle": "Найдите пакет в каталоге провайдера и установите его",
   "discover.searchLabel": "Поиск по каталогу",
-  "discover.placeholder": "Название, идентификатор или издатель…",
+  "discover.placeholder": "Пакет, ID или издатель…",
   "discover.minChars": "Введите минимум 2 символа для поиска",
   "discover.startHint": "Введите название или идентификатор пакета, например Git или 7zip.",
   "discover.startTitle": "Начните поиск",
@@ -387,7 +387,7 @@ export const ru = {
   "onboarding.retrying": "Проверка…",
   "onboarding.noProvidersTitle": "Провайдер не зарегистрирован",
   "onboarding.noProvidersHint":
-    "Не зарегистрировано ни одного провайдера пакетов. Проверьте параметры запуска приложения (например, WINGUI_FAKE_PROVIDER).",
+    "Не зарегистрировано ни одного провайдера пакетов. Проверьте параметры запуска приложения (например, WPH_FAKE_PROVIDER).",
   "onboarding.reason": "Код причины",
   "onboarding.details": "Диагностика",
   "onboarding.status.refreshed": "Статус провайдера обновлён",
@@ -421,7 +421,7 @@ export const ru = {
   "settings.ui.languageHint": "Английская локализация появится позже; сейчас интерфейс отображается на русском.",
   "settings.ui.closeToTray": "Сворачивать в трей при закрытии",
   "settings.ui.closeToTrayHint":
-    "При закрытии окно скрывается в системный трей, а wingui продолжает работать в фоне.",
+    "При закрытии окно скрывается в системный трей, а win-package-hub продолжает работать в фоне.",
   "settings.ui.notifications": "Уведомления о завершении задач",
   "settings.ui.notificationsHint":
     "Показывать уведомления Windows о завершении операций, когда окно скрыто или не в фокусе.",
@@ -505,8 +505,9 @@ export type TranslationParams = Record<string, string | number>;
 
 /** English overrides; keys missing here fall back to Russian (T5.4 fills them in). */
 const en: Partial<Record<MessageKey, string>> = {
-  "app.name": "wingui",
+  "app.name": "win-package-hub",
   "app.tagline": "package console",
+  "discover.placeholder": "Package, ID or publisher…",
   "nav.workspace": "Workspace",
   "nav.discover": "Discover",
   "nav.installed": "Installed",

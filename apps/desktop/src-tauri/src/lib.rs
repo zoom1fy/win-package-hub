@@ -1,4 +1,4 @@
-//! `wingui` desktop backend library: a thin Tauri 2 shell over [`wingui_runtime`].
+//! `win-package-hub` desktop backend library: a thin Tauri 2 shell over [`wingui_runtime`].
 //!
 //! * [`ipc`] — DTOs, [`ApiError`] and conversions; the single source of truth for the
 //!   TypeScript contract in `apps/desktop/src/bindings.ts`.
@@ -95,7 +95,7 @@ pub fn export_bindings() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Runs the Tauri application (`wingui` binary entry point).
+/// Runs the Tauri application (`win-package-hub` binary entry point).
 ///
 /// Startup order is implemented in [`bootstrap::setup`]; `RunEvent::Exit` triggers the graceful
 /// runtime shutdown (active jobs become `Interrupted(AppExit)`, history is checkpointed).
@@ -130,7 +130,7 @@ pub fn run() {
             bootstrap::flush_app_logs();
         }
         Err(error) => {
-            tracing::error!(%error, "failed to build the wingui desktop shell");
+            tracing::error!(%error, "failed to build the win-package-hub desktop shell");
             bootstrap::flush_app_logs();
             std::process::exit(1);
         }

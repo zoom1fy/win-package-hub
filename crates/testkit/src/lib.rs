@@ -1,4 +1,4 @@
-//! Test support for `wingui`: an in-memory fake [`wingui_core::PackageProvider`] with
+//! Test support for `win-package-hub`: an in-memory fake [`wingui_core::PackageProvider`] with
 //! scripted behaviours and small async test helpers.
 //!
 //! The crate depends only on `wingui-core` (no runtime, Tauri, COM or Windows API), so it

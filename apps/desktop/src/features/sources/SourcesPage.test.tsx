@@ -111,7 +111,7 @@ describe("Sources helper card", () => {
     hydrateHelper({
       state: "unavailable",
       code: "helper_not_found",
-      message: "wingui-helper.exe was not found next to wingui.exe",
+      message: "win-package-hub-helper.exe was not found next to win-package-hub.exe",
     });
     renderWithProviders(<HelperCard />, { withRouter: false });
 
@@ -119,9 +119,9 @@ describe("Sources helper card", () => {
     expect(within(card).getByText("Недоступен")).toBeInTheDocument();
     expect(within(card).getByText("helper_not_found")).toBeInTheDocument();
     expect(
-      within(card).getByText("wingui-helper.exe was not found next to wingui.exe"),
+      within(card).getByText("win-package-hub-helper.exe was not found next to win-package-hub.exe"),
     ).toBeInTheDocument();
-    expect(within(card).getByText(/wingui-helper\.exe не найден рядом с приложением/)).toBeInTheDocument();
+    expect(within(card).getByText(/win-package-hub-helper\.exe не найден рядом с приложением/)).toBeInTheDocument();
     // Unavailable is actionable: the helper may still be alive (e.g. uac_declined / lost).
     expect(within(card).getByRole("button", { name: "Остановить" })).toBeEnabled();
     expect(within(card).getByRole("button", { name: "Перезапустить" })).toBeEnabled();

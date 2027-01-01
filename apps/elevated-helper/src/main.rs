@@ -1,4 +1,4 @@
-//! `wingui-helper.exe`: thin entry point around the library server loop.
+//! `win-package-hub-helper.exe`: thin entry point around the library server loop.
 //!
 //! Exit codes: 0 — clean shutdown, idle timeout, external shutdown or client
 //! lost during a job; 1 — fatal server error; 2 — invalid command line.
@@ -18,7 +18,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(err) => {
-            eprintln!("[wingui-helper] {err}");
+            eprintln!("[win-package-hub-helper] {err}");
             eprintln!("{USAGE}");
             return ExitCode::from(2);
         }
@@ -30,7 +30,7 @@ fn main() -> ExitCode {
     {
         Ok(runtime) => runtime,
         Err(err) => {
-            eprintln!("[wingui-helper] failed to start Tokio runtime: {err}");
+            eprintln!("[win-package-hub-helper] failed to start Tokio runtime: {err}");
             return ExitCode::FAILURE;
         }
     };
@@ -42,11 +42,11 @@ fn main() -> ExitCode {
         let provider: Arc<dyn PackageProvider> = Arc::new(WingetProvider::new());
         match run_server(config, provider, shutdown_signal()).await {
             Ok(exit) => {
-                eprintln!("[wingui-helper] stopped ({exit:?})");
+                eprintln!("[win-package-hub-helper] stopped ({exit:?})");
                 ExitCode::SUCCESS
             }
             Err(err) => {
-                eprintln!("[wingui-helper] fatal: {err}");
+                eprintln!("[win-package-hub-helper] fatal: {err}");
                 ExitCode::FAILURE
             }
         }
@@ -60,7 +60,7 @@ fn main() -> ExitCode {
 /// installed, wait forever: the other stop conditions remain active.
 async fn shutdown_signal() {
     if let Err(err) = tokio::signal::ctrl_c().await {
-        eprintln!("[wingui-helper] failed to listen for Ctrl+C: {err}");
+        eprintln!("[win-package-hub-helper] failed to listen for Ctrl+C: {err}");
         std::future::pending::<()>().await;
     }
 }

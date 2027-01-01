@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "wingui",
+  "productName": "win-package-hub",
   "version": "0.1.0",
-  "identifier": "com.wingui.desktop",
+  "identifier": "com.winpackagehub.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build",
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "wingui",
+        "title": "win-package-hub",
         "width": 1280,
         "height": 820,
         "minWidth": 1000,
@@ -32,6 +32,11 @@
   "bundle": {
     "active": false,
     "targets": "all",
-    "icon": ["icons/icon.ico"]
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.png",
+      "icons/icon.ico"
+    ]
   }
 }
