@@ -5,11 +5,13 @@ import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorState } from "../../components/ErrorState";
 import { Skeleton } from "../../components/Skeleton";
+import { cx } from "../../lib/cx";
 import { settle, toastError, toastSuccess } from "../../lib/feedback";
 import {
   formatVersion,
   isLocalWingetRecord,
   monogram,
+  packageKey,
   sortVersionsNewestFirst,
 } from "../../lib/format";
 import { useT } from "../../lib/i18n";
@@ -24,11 +26,56 @@ import type { CatalogBadgeIndex } from "../catalog/catalogIndex";
 import { UninstallDialog } from "../catalog/UninstallDialog";
 import { InstallDialog } from "./InstallDialog";
 
+/** Number of newest versions shown before the "show all" toggle. */
+const INITIAL_VERSIONS = 8;
+
 export interface PackageDetailsPaneProps {
   provider: ProviderSnapshotDto | null;
   selected: PackageSummaryDto | null;
   badges: CatalogBadgeIndex;
   usable: boolean;
+}
+
+function VersionsBlock({ versions }: { versions: string[] }) {
+  const t = useT();
+  const [expanded, setExpanded] = useState(false);
+  const collapsible = versions.length > INITIAL_VERSIONS;
+  const shown = expanded || !collapsible ? versions : versions.slice(0, INITIAL_VERSIONS);
+  const label = t("discover.details.versionsCount", { count: versions.length });
+
+  return (
+    <div className="details-versions-block">
+      <div className="details-versions-head">
+        <div className="details-versions-title">
+          {t("discover.details.versionsTitle")}
+          <span className="details-versions-count">{versions.length}</span>
+        </div>
+        {collapsible ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            className="details-versions-toggle"
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded
+              ? t("discover.details.versionsCollapse")
+              : t("discover.details.versionsShowAll", { count: versions.length })}
+          </Button>
+        ) : null}
+      </div>
+      <div
+        className={cx("details-versions", expanded && collapsible && "details-versions--expanded")}
+        tabIndex={0}
+        aria-label={label}
+      >
+        {shown.map((version, index) => (
+          <span className="chip chip--mono" key={`${version}-${index}`}>
+            {version}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /** Right-hand master-detail pane: package info + install/uninstall/upgrade actions. */
@@ -71,6 +118,15 @@ export function PackageDetailsPane({ provider, selected, badges, usable }: Packa
   const source = selected.package.source;
   const versions = details?.versions ?? [];
   const versionsNewestFirst = sortVersionsNewestFirst(versions);
+  const publisher = details?.publisher ?? selected.publisher ?? null;
+  const latestVersion = details?.latest_version ?? selected.latest_version ?? null;
+
+  const actionHints: string[] = [];
+  if (!installed && !canInstall) actionHints.push(t("discover.capabilityInstallOff"));
+  if (installed) {
+    if (upgrade && !canUpgrade) actionHints.push(t("discover.capabilityUpgradeOff"));
+    if (!canUninstall) actionHints.push(t("discover.capabilityUninstallOff"));
+  }
 
   return (
     <div className="details-pane">
@@ -80,90 +136,97 @@ export function PackageDetailsPane({ provider, selected, badges, usable }: Packa
         </span>
         <div className="details-header__text">
           <h2 className="details-header__name">{selected.name}</h2>
-          {selected.publisher ? <div className="details-header__publisher">{selected.publisher}</div> : null}
-          <div className="details-header__id">
+          {publisher ? <div className="details-header__publisher">{publisher}</div> : null}
+          <div className="details-header__meta">
             <span className="details-id">{selected.package.id}</span>
             <Badge tone={source === "msstore" ? "info" : "neutral"}>
               {source ?? t("discover.details.sourceDefault")}
             </Badge>
           </div>
-          <div className="details-header__badges">
-            {installed ? (
-              <Badge tone="success" icon="check" size="md">
-                {t("discover.badge.installed")} ·{" "}
-                {formatVersion(installed.installed_version, t("installed.versionUnknown"))}
-              </Badge>
-            ) : null}
-            {upgrade ? (
-              <Badge tone="warning" icon="arrow-up" size="md">
-                {t("discover.badge.upgrade")} · {upgrade.available_version}
-              </Badge>
-            ) : null}
-            {!installed && !upgrade ? (
-              <Badge tone="neutral" size="md">
-                {t("discover.details.notInstalled")}
-              </Badge>
-            ) : null}
-          </div>
         </div>
       </header>
-
-      {selected.summary ? <p className="details-summary">{selected.summary}</p> : null}
 
       {source === "msstore" ? <p className="details-note">{t("discover.msstoreNote")}</p> : null}
 
       <div className="details-actions">
         {activeJob ? (
           <ActiveJobInline job={activeJob} />
-        ) : !installed ? (
-          <>
-            <Button
-              variant="primary"
-              icon="download"
-              disabled={!canInstall}
-              onClick={() => setInstallOpen(true)}
-            >
-              {t("action.install")}
-            </Button>
-            {!canInstall ? (
-              <span className="details-actions__hint">{t("discover.capabilityInstallOff")}</span>
-            ) : null}
-          </>
         ) : (
           <>
-            {upgrade ? (
-              <Button
-                variant="primary"
-                icon="arrow-up"
-                disabled={!canUpgrade || upgradeMutation.isPending}
-                loading={upgradeMutation.isPending}
-                onClick={() =>
-                  settle(upgradeMutation.mutateAsync(buildUpgradeRequest(upgrade, settings)), {
-                    onSuccess: (result) =>
-                      toastSuccess(
-                        result.deduplicated ? t("upgrade.dedup") : t("upgrade.success"),
-                        formatJobTitle(result.job),
-                      ),
-                    onError: (error) => toastError(error, t("upgrade.error")),
-                  })
-                }
-              >
-                {t("action.upgrade")}
-              </Button>
-            ) : null}
-            <Button
-              variant="danger-ghost"
-              icon="trash"
-              disabled={!canUninstall}
-              onClick={() => setUninstallTarget(installed)}
-            >
-              {t("action.uninstall")}
-            </Button>
-            {upgrade && !canUpgrade ? (
-              <span className="details-actions__hint">{t("discover.capabilityUpgradeOff")}</span>
-            ) : null}
-            {!canUninstall ? (
-              <span className="details-actions__hint">{t("discover.capabilityUninstallOff")}</span>
+            <div className="details-actions__row">
+              <div className="details-actions__status">
+                {installed ? (
+                  <Badge tone="success" icon="check" size="md">
+                    {t("discover.badge.installed")} ·{" "}
+                    {formatVersion(installed.installed_version, t("installed.versionUnknown"))}
+                  </Badge>
+                ) : null}
+                {upgrade ? (
+                  <Badge tone="warning" icon="arrow-up" size="md">
+                    {t("discover.badge.upgrade")} · {upgrade.available_version}
+                  </Badge>
+                ) : null}
+                {!installed ? (
+                  <Badge tone="neutral" size="md">
+                    {t("discover.details.notInstalled")}
+                  </Badge>
+                ) : null}
+              </div>
+              <div className="details-actions__buttons">
+                {!installed ? (
+                  <Button
+                    variant="primary"
+                    icon="download"
+                    disabled={!canInstall}
+                    onClick={() => setInstallOpen(true)}
+                  >
+                    {t("action.install")}
+                  </Button>
+                ) : (
+                  <>
+                    {upgrade ? (
+                      <Button
+                        variant="primary"
+                        icon="arrow-up"
+                        disabled={!canUpgrade || upgradeMutation.isPending}
+                        loading={upgradeMutation.isPending}
+                        onClick={() =>
+                          settle(
+                            upgradeMutation.mutateAsync(buildUpgradeRequest(upgrade, settings)),
+                            {
+                              onSuccess: (result) =>
+                                toastSuccess(
+                                  result.deduplicated ? t("upgrade.dedup") : t("upgrade.success"),
+                                  formatJobTitle(result.job),
+                                ),
+                              onError: (error) => toastError(error, t("upgrade.error")),
+                            },
+                          )
+                        }
+                      >
+                        {t("action.upgrade")}
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="danger-ghost"
+                      icon="trash"
+                      disabled={!canUninstall}
+                      onClick={() => setUninstallTarget(installed)}
+                    >
+                      {t("action.uninstall")}
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+            {actionHints.length > 0 ? (
+              <div className="details-actions__hints">
+                {actionHints.map((hint) => (
+                  <span className="details-actions__hint" key={hint}>
+                    {hint}
+                  </span>
+                ))}
+              </div>
             ) : null}
           </>
         )}
@@ -194,46 +257,26 @@ export function PackageDetailsPane({ provider, selected, badges, usable }: Packa
 
       {details ? (
         <section className="details-section">
-          <h3 className="details-section__title">{t("activity.job.details")}</h3>
-          <dl className="details-meta">
-            <div className="details-meta__row">
+          <h3 className="details-section__title">{t("discover.details.factsTitle")}</h3>
+          <dl className="details-facts">
+            <div className="details-fact">
               <dt>{t("discover.details.latestVersion")}</dt>
-              <dd>{details.latest_version ?? selected.latest_version ?? "—"}</dd>
+              <dd className="details-fact__mono">{latestVersion ?? "—"}</dd>
             </div>
-            <div className="details-meta__row">
-              <dt>{t("discover.details.publisher")}</dt>
-              <dd>{details.publisher ?? "—"}</dd>
-            </div>
-            <div className="details-meta__row">
-              <dt>{t("discover.details.homepage")}</dt>
-              <dd className="details-meta__break">{details.homepage ?? "—"}</dd>
-            </div>
-            <div className="details-meta__row">
-              <dt>{t("discover.details.license")}</dt>
-              <dd>{details.license ?? "—"}</dd>
-            </div>
-            <div className="details-meta__row">
-              <dt>{t("discover.details.versionsCount", { count: versions.length })}</dt>
-              <dd className="details-meta__break">
-                {versionsNewestFirst.length > 0 ? (
-                  <div
-                    className="details-versions"
-                    tabIndex={0}
-                    aria-label={t("discover.details.versionsCount", { count: versions.length })}
-                  >
-                    {versionsNewestFirst.map((version, index) => (
-                      <span className="chip chip--mono" key={`${version}-${index}`}>
-                        {version}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  "—"
-                )}
-              </dd>
-            </div>
+            {publisher ? (
+              <div className="details-fact">
+                <dt>{t("discover.details.publisher")}</dt>
+                <dd>{publisher}</dd>
+              </div>
+            ) : null}
+            {details.license ? (
+              <div className="details-fact">
+                <dt>{t("discover.details.license")}</dt>
+                <dd>{details.license}</dd>
+              </div>
+            ) : null}
             {details.installer_types.length > 0 ? (
-              <div className="details-meta__row">
+              <div className="details-fact">
                 <dt>{t("discover.details.installerTypes")}</dt>
                 <dd>
                   <span className="chips">
@@ -246,8 +289,14 @@ export function PackageDetailsPane({ provider, selected, badges, usable }: Packa
                 </dd>
               </div>
             ) : null}
+            {details.homepage ? (
+              <div className="details-fact details-fact--wide">
+                <dt>{t("discover.details.homepage")}</dt>
+                <dd className="details-fact__mono details-fact__break">{details.homepage}</dd>
+              </div>
+            ) : null}
             {details.tags.length > 0 ? (
-              <div className="details-meta__row">
+              <div className="details-fact details-fact--wide">
                 <dt>{t("discover.details.tags")}</dt>
                 <dd>
                   <span className="chips">
@@ -261,6 +310,9 @@ export function PackageDetailsPane({ provider, selected, badges, usable }: Packa
               </div>
             ) : null}
           </dl>
+          {versionsNewestFirst.length > 0 ? (
+            <VersionsBlock key={packageKey(selected.package)} versions={versionsNewestFirst} />
+          ) : null}
         </section>
       ) : null}
 

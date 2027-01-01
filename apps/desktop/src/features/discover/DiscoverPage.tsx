@@ -228,7 +228,7 @@ export function DiscoverPage() {
           </div>
         </section>
 
-        <section className="card discover-details" aria-label={t("discover.details.description")}>
+        <section className="card discover-details" aria-label={t("discover.details.paneLabel")}>
           <PackageDetailsPane provider={provider} selected={selected} badges={index} usable={usable} />
         </section>
       </div>

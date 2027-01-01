@@ -277,11 +277,17 @@ describe("DiscoverPage", () => {
       await waitFor(() =>
         expect(detailsSpy).toHaveBeenCalledWith("winget", wingetGit.package),
       );
-      expect(await screen.findByText("Версий в каталоге: 81")).toBeInTheDocument();
+      expect(await screen.findByText("Сведения о пакете")).toBeInTheDocument();
+      expect(screen.getByText("Версии в каталоге")).toBeInTheDocument();
       const versionsBox = screen.getByLabelText("Версий в каталоге: 81");
-      expect(versionsBox.querySelectorAll(".chip")).toHaveLength(81);
-      // Newest version first, scrollable container.
+      // Long version lists are collapsed to the newest 8 chips; "show all" expands them.
+      expect(versionsBox.querySelectorAll(".chip")).toHaveLength(8);
       expect(versionsBox.firstElementChild).toHaveTextContent("2.104.0");
+      fireEvent.click(screen.getByRole("button", { name: "Показать все (81)" }));
+      expect(versionsBox.querySelectorAll(".chip")).toHaveLength(81);
+      expect(versionsBox).toHaveClass("details-versions--expanded");
+      fireEvent.click(screen.getByRole("button", { name: "Свернуть" }));
+      expect(versionsBox.querySelectorAll(".chip")).toHaveLength(8);
 
       expect(screen.getByText("GPL-2.0")).toBeInTheDocument();
       expect(screen.getByText("https://git-scm.com")).toBeInTheDocument();
