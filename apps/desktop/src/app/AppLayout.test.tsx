@@ -206,6 +206,28 @@ describe("AppLayout sidebar", () => {
     expect(progress.className).toContain("progress--warning");
   });
 
+  it("renders the SIGNAL brand mark, tagline and workspace section label", () => {
+    useSessionStore.getState().hydrateFromSnapshot(makeSnapshot({ seq: 1 }));
+    vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+    vi.spyOn(api, "listInstalled").mockResolvedValue([]);
+    const { container } = renderLayout();
+
+    const brand = container.querySelector<HTMLElement>(".sidebar__brand");
+    expect(brand).not.toBeNull();
+    expect(brand).toHaveTextContent("wingui");
+    expect(brand).toHaveTextContent("консоль пакетов");
+    expect(screen.getByText("Рабочее пространство")).toBeInTheDocument();
+
+    const mark = brand?.querySelector(".brand-mark");
+    expect(mark).not.toBeNull();
+    expect(mark?.querySelector("svg.brand-mark__svg")).not.toBeNull();
+    expect(mark?.querySelector(".brand-mark__w")).not.toBeNull();
+    expect(mark?.querySelector(".brand-mark__signal")).not.toBeNull();
+    // The old package glyph is gone: the mark is the custom W stroke + signal dot.
+    expect(mark?.querySelectorAll("path")).toHaveLength(1);
+    expect(mark?.querySelector("circle.brand-mark__signal")).not.toBeNull();
+  });
+
   it("shows a red provider indicator with a reason tooltip when the provider is unavailable", () => {
     useSessionStore.getState().hydrateFromSnapshot(
       makeSnapshot({

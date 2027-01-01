@@ -7,7 +7,7 @@ import { useSessionStore } from "../stores/session";
 
 export const ru = {
   "app.name": "wingui",
-  "app.tagline": "Менеджер пакетов Windows",
+  "app.tagline": "консоль пакетов",
   "app.bootstrap.loading": "Запуск wingui…",
   "app.bootstrap.loadingHint": "Подключение к службе приложения",
   "app.bootstrap.errorTitle": "Не удалось запустить интерфейс",
@@ -23,6 +23,7 @@ export const ru = {
   "nav.sources": "Источники",
   "nav.settings": "Настройки",
   "nav.main": "Основная навигация",
+  "nav.workspace": "Рабочее пространство",
 
   "provider.title": "Провайдер",
   "provider.checking": "Проверка…",
@@ -505,6 +506,8 @@ export type TranslationParams = Record<string, string | number>;
 /** English overrides; keys missing here fall back to Russian (T5.4 fills them in). */
 const en: Partial<Record<MessageKey, string>> = {
   "app.name": "wingui",
+  "app.tagline": "package console",
+  "nav.workspace": "Workspace",
   "nav.discover": "Discover",
   "nav.installed": "Installed",
   "nav.updates": "Updates",
