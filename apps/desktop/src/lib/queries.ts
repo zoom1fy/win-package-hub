@@ -2,11 +2,10 @@
 // Jobs/batches live in the Zustand jobs store instead.
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { PackageRefDto, ProviderSnapshotDto, SearchResultDto } from "../bindings";
+import type { PackageRefDto, ProviderSnapshotDto } from "../bindings";
 import { api } from "./ipc";
 import { queryKeys } from "./queryClient";
 import { packageKey } from "./format";
-import { searchFallbackQueries } from "./searchFallback";
 
 /** Maximum number of tail bytes requested for the job log viewer. */
 export const JOB_LOG_TAIL_BYTES = 32768;
@@ -54,26 +53,10 @@ export function useSources(providerId: string | null, enabled = true) {
   });
 }
 
-/** Search results plus the fallback query that produced them, when one was needed. */
-export interface SearchPackagesResult extends SearchResultDto {
-  /** Latin fallback query (alias/transliteration/layout) that matched, if any. */
-  resolvedText?: string;
-}
-
-/** A broader result (truncated at the limit, or more hits) wins over a narrow accidental one. */
-function isBetterSearchResult(candidate: SearchResultDto, current: SearchResultDto): boolean {
-  if (candidate.truncated !== current.truncated) return candidate.truncated;
-  return candidate.hits.length > current.hits.length;
-}
-
 /**
  * Package search; disabled below `SEARCH_MIN_CHARS` characters. `sources` is the optional
  * source-name filter (`null` = all sources); it is part of the query key so changing the
  * source filter starts a new search.
- *
- * A narrow or empty Cyrillic query is compared with Latin fallbacks (Russian name
- * alias, transliteration, or ЙЦУКЕН→QWERTY layout) so Russian input works against the
- * mostly-English winget catalog.
  */
 export function useSearchPackages(
   providerId: string,
@@ -82,39 +65,13 @@ export function useSearchPackages(
   sources: string[] | null = null,
 ) {
   const active = enabled && providerId.length > 0 && text.length >= SEARCH_MIN_CHARS;
-  return useQuery<SearchPackagesResult>({
+  return useQuery({
     queryKey: queryKeys.search(providerId, text, sources),
-    queryFn: async ({ signal }) => {
-      const run = (searchText: string) =>
-        api.searchPackages({
-          provider: providerId,
-          query: { text: searchText, sources, limit: SEARCH_LIMIT, exact_id: false },
-        });
-      const original = await run(text);
-      // Already at the limit: the query is broad enough and needs no fallback.
-      if (original.truncated || signal.aborted) return original;
-
-      let best: { result: SearchResultDto; text: string } = { result: original, text };
-      for (const candidate of searchFallbackQueries(text)) {
-        if (signal.aborted) break;
-        let result: SearchResultDto;
-        try {
-          result = await run(candidate.text);
-        } catch {
-          // A fallback failure must not hide the original result.
-          continue;
-        }
-        if (signal.aborted) break;
-        if (result.hits.length === 0) continue;
-        if (candidate.kind === "alias") {
-          return { ...result, resolvedText: candidate.text };
-        }
-        if (result.hits.length > 0 && isBetterSearchResult(result, best.result)) {
-          best = { result, text: candidate.text };
-        }
-      }
-      return best.text === text ? original : { ...best.result, resolvedText: best.text };
-    },
+    queryFn: () =>
+      api.searchPackages({
+        provider: providerId,
+        query: { text, sources, limit: SEARCH_LIMIT, exact_id: false },
+      }),
     enabled: active,
     placeholderData: keepPreviousData,
     // Changing the query text or the source filter always triggers a fresh search

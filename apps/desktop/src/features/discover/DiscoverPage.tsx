@@ -81,7 +81,6 @@ export function DiscoverPage() {
   };
 
   const hits = searchQuery.data?.hits ?? [];
-  const resolvedQuery = searchQuery.data?.resolvedText ?? null;
   const hasData = searchQuery.data != null;
   const waitingForFirstResult = query.length >= SEARCH_MIN_CHARS && !hasData && searchQuery.isFetching;
   const selectedKey = selected ? packageKey(selected.package) : null;
@@ -169,11 +168,6 @@ export function DiscoverPage() {
                   <span className="discover-status__truncated">
                     <Icon name="alert-circle" size={14} />
                     {t("discover.truncated")}
-                  </span>
-                ) : null}
-                {resolvedQuery ? (
-                  <span className="discover-status__fallback">
-                    {t("discover.fallbackQuery", { query: resolvedQuery })}
                   </span>
                 ) : null}
                 {searchQuery.isFetching ? (

@@ -1920,8 +1920,7 @@ a {
 }
 
 .discover-status__hint,
-.discover-status__fetching,
-.discover-status__fallback {
+.discover-status__fetching {
   color: var(--text-muted);
 }
 
