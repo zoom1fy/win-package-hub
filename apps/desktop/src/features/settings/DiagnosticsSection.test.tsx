@@ -13,10 +13,10 @@ const diagnostics: DiagnosticsDto = {
   app_version: "0.1.0",
   os: "Windows 11 (build 10.0.26100)",
   runtime_mode: "winget",
-  data_dir: "C:\\Users\\test\\AppData\\Local\\com.wingui.desktop",
-  log_dir: "C:\\Users\\test\\AppData\\Local\\com.wingui.desktop\\logs",
-  job_log_dir: "C:\\Users\\test\\AppData\\Local\\com.wingui.desktop\\logs\\jobs",
-  log_files: ["C:\\Users\\test\\AppData\\Local\\com.wingui.desktop\\logs\\wingui.log.2026-12-31"],
+  data_dir: "C:\\Users\\test\\AppData\\Local\\com.winpackagehub.desktop",
+  log_dir: "C:\\Users\\test\\AppData\\Local\\com.winpackagehub.desktop\\logs",
+  job_log_dir: "C:\\Users\\test\\AppData\\Local\\com.winpackagehub.desktop\\logs\\jobs",
+  log_files: ["C:\\Users\\test\\AppData\\Local\\com.winpackagehub.desktop\\logs\\win-package-hub.log.2026-12-31"],
   db_schema_version: 1,
   settings: makeSettings(),
   providers: [makeProvider()],
@@ -37,8 +37,8 @@ const diagnostics: DiagnosticsDto = {
     },
   ],
   warnings: ["history (failed): storage busy"],
-  app_log_tail: "info wingui runtime initialized",
-  text: "wingui diagnostics\napp_version: 0.1.0\n",
+  app_log_tail: "info win-package-hub runtime initialized",
+  text: "win-package-hub diagnostics\napp_version: 0.1.0\n",
 };
 
 afterEach(() => {
@@ -90,7 +90,7 @@ describe("DiagnosticsSection", () => {
     vi.spyOn(api, "getDiagnostics").mockResolvedValue(diagnostics);
     const exportSpy = vi.spyOn(api, "exportDiagnostics").mockResolvedValue({
       saved: true,
-      path: "C:\\Users\\test\\Desktop\\wingui-diagnostics.txt",
+      path: "C:\\Users\\test\\Desktop\\win-package-hub-diagnostics.txt",
       bytes: diagnostics.text.length,
     });
     const user = userEvent.setup();
@@ -104,7 +104,7 @@ describe("DiagnosticsSection", () => {
       expect(useUiStore.getState().toasts.at(-1)).toMatchObject({
         kind: "success",
         title: "Диагностика сохранена",
-        description: "C:\\Users\\test\\Desktop\\wingui-diagnostics.txt",
+        description: "C:\\Users\\test\\Desktop\\win-package-hub-diagnostics.txt",
       }),
     );
   });

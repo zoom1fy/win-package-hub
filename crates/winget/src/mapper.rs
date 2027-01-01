@@ -1908,7 +1908,7 @@ mod tests {
             MutationMode::Interactive
         );
 
-        let log_path = PathBuf::from(r"C:\Temp\wingui-logs\job.log");
+        let log_path = PathBuf::from(r"C:\Temp\win-package-hub-logs\job.log");
         let mut install = InstallRequest::new(sample_package());
         install.version = Some(Version::new("2.47.1"));
         install.scope = InstallScope::User;

@@ -11,16 +11,16 @@ end-to-end smoke мутаций **через UI приложения** (без C
 - Сборка (из `apps/desktop`):
   - `npm run build` — OK (`dist/assets/index-DOadZMOn.css`, `dist/assets/index-B7uK6F07.js`);
   - `npm run tauri -- build --debug --no-bundle` — OK,
-    `target/debug/wingui.exe` (23 696 896 байт, 31.12.2026 19:15:49), WinMD скопирован
+    `target/debug/win-package-hub.exe` (23 696 896 байт, 31.12.2026 19:15:49), WinMD скопирован
     `build.rs`.
-- Запуск: `target/debug/wingui.exe` с чистым `WINGUI_DATA_DIR=C:\Users\Ivan\AppData\Local\Temp\wingui-t34\data`,
+- Запуск: `target/debug/win-package-hub.exe` с чистым `WPH_DATA_DIR=C:\Users\Ivan\AppData\Local\Temp\win-package-hub-t34\data`,
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`, **без**
-  `WINGUI_FAKE_PROVIDER`.
+  `WPH_FAKE_PROVIDER`.
 - Управление UI — через WebView2 CDP (`http://127.0.0.1:9222/json/list`,
   `Runtime.evaluate` с `awaitPromise:true, returnByValue:true`, клики по реальным
   DOM-элементам, нативные setter'ы + `input`/`change` для React-контролов). Подход и
-  скрипты переиспользованы из `wingui-smoke-final2`; рабочие скрипты, JSON-результаты и
-  скриншоты лежат в `C:\Users\Ivan\AppData\Local\Temp\wingui-t34\`.
+  скрипты переиспользованы из `win-package-hub-smoke-final2`; рабочие скрипты, JSON-результаты и
+  скриншоты лежат в `C:\Users\Ivan\AppData\Local\Temp\win-package-hub-t34\`.
 - Фронтенд и backend в рамках задачи **не менялись** (реального UI-бага, требующего
   правки `apps/desktop/src/**`, не найдено; найден backend-дефект — см. раздел «Дефекты»).
 
@@ -31,7 +31,7 @@ end-to-end smoke мутаций **через UI приложения** (без C
 - До начала: `winget list --id BurntSushi.ripgrep.MSVC --exact --disable-interactivity` →
   «Не найдены установленные пакеты, соответствующие введенным условиям.» (код
   `-1978335212`); в `%LOCALAPPDATA%\Microsoft\WinGet\Packages` и `...\Links` совпадений
-  `ripgrep|BurntSushi|rg` нет; процессов `wingui`/`rg` и слушателя порта 9222 нет.
+  `ripgrep|BurntSushi|rg` нет; процессов `win-package-hub`/`rg` и слушателя порта 9222 нет.
 - Согласия пакета не потребовались: установка с `checkboxes = [false, false]` (принять
   условия / не ставить зависимости) завершилась `Success`; кнопка «Повторить с принятием
   соглашений» не понадобилась.
@@ -126,7 +126,7 @@ end-to-end smoke мутаций **через UI приложения** (без C
 
 Чтобы продолжить сценарий и проверить реальное состояние через UI, приложение штатно
 закрыто (`CloseMainWindow`; в stdout — `application is exiting; shutting down the runtime`,
-`runtime shutdown complete`) и запущено заново с тем же `WINGUI_DATA_DIR`. В свежей сессии:
+`runtime shutdown complete`) и запущено заново с тем же `WPH_DATA_DIR`. В свежей сессии:
 провайдер «Готов · 1.30.320»; «Установленные» загрузились за 204 мс — «Установлено: 273»,
 поиск `ripgrep` → «Показано 1 из 273», строка
 `RipGrep MSVC · BurntSushi.ripgrep.MSVC · BurntSushi · winget · 16.0.0 · Неизвестно · Удалить`
@@ -196,7 +196,7 @@ outcome «Выполнено» (без версии). Лог открылся (7
 
 ### B.7. Проверка после перезапуска (актуальное состояние)
 
-Приложение закрыто и запущено заново с тем же `WINGUI_DATA_DIR` (свежая COM-сессия):
+Приложение закрыто и запущено заново с тем же `WPH_DATA_DIR` (свежая COM-сессия):
 
 - провайдер: «Windows Package Manager · Готов · 1.30.320»;
 - «Установленные»: «Показано 0 из 272», поиск `ripgrep` — 0 строк, пустое состояние
@@ -248,9 +248,9 @@ outcome «Выполнено» (без версии). Лог открылся (7
   (английский префикс) и отображается в тостах/истории как есть.
 - В инлайн-прогрессе uninstall на ~0,2 с показывается подпись фазы «Установка» (фаза
   `installing` маппится в общий ярлык «Установка» независимо от действия).
-- `log_path` в системном логе указывает на `%TEMP%\wingui-logs\<job-id>.log`, но файл там
-  не появился (каталог `%TEMP%\wingui-logs` отсутствовал); сам системный лог задачи
-  пишется в `WINGUI_DATA_DIR\logs\jobs` и доступен в UI.
+- `log_path` в системном логе указывает на `%TEMP%\win-package-hub-logs\<job-id>.log`, но файл там
+  не появился (каталог `%TEMP%\win-package-hub-logs` отсутствовал); сам системный лог задачи
+  пишется в `WPH_DATA_DIR\logs\jobs` и доступен в UI.
 - `window.close()` через CDP окно не закрывает (процесс остаётся жив); штатное закрытие
   выполнено через `CloseMainWindow` (см. ниже).
 
@@ -268,11 +268,11 @@ outcome «Выполнено» (без версии). Лог открылся (7
     (код `-1978335212`);
   - `%LOCALAPPDATA%\Microsoft\WinGet\Packages` — совпадений `ripgrep|BurntSushi`: 0;
   - `%LOCALAPPDATA%\Microsoft\WinGet\Links` — совпадений `rg`/`rg.exe`: 0;
-  - процессы `wingui`, `rg`, `winget`: 0; слушатели порта 9222: 0;
-  - `%TEMP%\wingui-logs` — пустой каталог, удалён; `rg` в `PATH` —
+  - процессы `win-package-hub`, `rg`, `winget`: 0; слушатели порта 9222: 0;
+  - `%TEMP%\win-package-hub-logs` — пустой каталог, удалён; `rg` в `PATH` —
     `C:\Users\Ivan\.cache\opencode\bin\ripgrep\...\rg.exe` (собственный ripgrep
     opencode, не от winget, не трогался).
-- Временные данные smoke сохранены в `C:\Users\Ivan\AppData\Local\Temp\wingui-t34\`
+- Временные данные smoke сохранены в `C:\Users\Ivan\AppData\Local\Temp\win-package-hub-t34\`
   (`data\` с `jobs.sqlite3`, `settings.json`, `logs\jobs\*.log`; JSON-результаты прогонов,
   скриншоты `after-a.png`, `installed-after-restart.png`, `uninstall-dialog.png`,
   `installed-after-uninstall.png`, `activity-history-install.png`,
@@ -342,21 +342,21 @@ UI без перезапуска приложения.
 
 - `npm run build` — OK (те же ассеты `index-DOadZMOn.css`, `index-B7uK6F07.js`, фронтенд
   не менялся); `npm run tauri -- build --debug --no-bundle` — OK,
-  `target/debug/wingui.exe` 23 710 720 байт, 31.12.2026 19:34:32.
-- Запуск: `target/debug/wingui.exe` с чистым
-  `WINGUI_DATA_DIR=C:\Users\Ivan\AppData\Local\Temp\wingui-t34a\data`,
+  `target/debug/win-package-hub.exe` 23 710 720 байт, 31.12.2026 19:34:32.
+- Запуск: `target/debug/win-package-hub.exe` с чистым
+  `WPH_DATA_DIR=C:\Users\Ivan\AppData\Local\Temp\win-package-hub-t34a\data`,
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`, без
-  `WINGUI_FAKE_PROVIDER`; pid 27 388, `runtime_mode="winget"`, провайдер
+  `WPH_FAKE_PROVIDER`; pid 27 388, `runtime_mode="winget"`, провайдер
   `Windows Package Manager · Готов · 1.30.320`.
 - До начала: `winget list --id BurntSushi.ripgrep.MSVC --exact` → не найден (код
   `-1978335212`), `list_installed(force:false)` → 272 записи без ripgrep.
 - Артефакты прогона (скрипты CDP, JSON-результаты, скриншоты, логи, `data\`) сохранены в
-  `C:\Users\Ivan\AppData\Local\Temp\wingui-t34a\`.
+  `C:\Users\Ivan\AppData\Local\Temp\win-package-hub-t34a\`.
 
 ### Gated live-тест провайдера
 
 `crates/winget/tests/live_mutations.rs::live_provider_installed_refreshes_after_mutations`
-(тот же `WingetProvider`/`WingetClient` без пересоздания; `WINGUI_TEST_WINGET=1`).
+(тот же `WingetProvider`/`WingetClient` без пересоздания; `WPH_TEST_WINGET=1`).
 Второй полный прогон (все live-тесты `cargo test -p wingui-winget --tests -- --ignored
 --nocapture`; суммарно 39,79 с):
 
@@ -425,12 +425,12 @@ UI без перезапуска приложения.
 - Приложение закрыто штатно через `CloseMainWindow` (pid 27 388); `exitcode.txt` = 0,
   stdout заканчивается строками `application is exiting; shutting down the runtime` и
   `runtime shutdown complete`, stderr пуст.
-- После закрытия: процессов `wingui`/`rg`/`winget` нет, слушатель порта 9222
+- После закрытия: процессов `win-package-hub`/`rg`/`winget` нет, слушатель порта 9222
   отсутствует; `winget list --id BurntSushi.ripgrep.MSVC --exact --disable-interactivity`
   → «Не найдены установленные пакеты…» (код `-1978335212`); в
   `%LOCALAPPDATA%\Microsoft\WinGet\Packages` и `...\Links` совпадений
-  `ripgrep|BurntSushi|rg(.exe)` нет; пустой `%TEMP%\wingui-logs` удалён.
-- Временные артефакты оставлены в `C:\Users\Ivan\AppData\Local\Temp\wingui-t34a\`:
+  `ripgrep|BurntSushi|rg(.exe)` нет; пустой `%TEMP%\win-package-hub-logs` удалён.
+- Временные артефакты оставлены в `C:\Users\Ivan\AppData\Local\Temp\win-package-hub-t34a\`:
   `data\` (jobs.sqlite3, settings.json, logs\jobs), `ready.json`, `b1-result.json`,
   `b4a-result.json`, `b4b-result.json`, `check-installed-273.json`,
   `check-after-uninstall.json`, скриншоты `installed-273.png`,
@@ -444,7 +444,7 @@ UI без перезапуска приложения.
   предупреждения манифеста о неиспользуемых workspace-зависимостях `anyhow`/
   `windows-core`).
 - `cargo test -p wingui-winget` — 83 unit-теста + 1 doc-test прошли, live-тесты ignored.
-- Gated live (`WINGUI_TEST_WINGET=1 cargo test -p wingui-winget --tests -- --ignored
+- Gated live (`WPH_TEST_WINGET=1 cargo test -p wingui-winget --tests -- --ignored
   --nocapture`) — все прошли: `live` 1/1, `live_mutations` 2/2, `live_provider` 7/7.
 - `cargo test --workspace --no-fail-fast` — все 39 тестовых бинарей/наборов зелёные,
   0 failed (включая desktop/runtime/helper/platform/testkit).
@@ -455,7 +455,7 @@ UI без перезапуска приложения.
 
 - Косметические наблюдения T3.4 не исправлялись: английские префиксы `Install/Uninstall`
   в заголовках задач; подпись фазы «Установка» в инлайн-прогрессе uninstall; `log_path`
-  для portable-пакета указывает на `%TEMP%\wingui-logs\<job-id>.log`, который winget не
+  для portable-пакета указывает на `%TEMP%\win-package-hub-logs\<job-id>.log`, который winget не
   создаёт.
 - `upgrade` использует тот же сброс в `WingetClient::run_mutation`, но реальный
   upgrade-сценарий (установка старой версии → обновление) в T3.4a не гонялся: на

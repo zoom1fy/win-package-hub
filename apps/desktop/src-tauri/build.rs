@@ -1,10 +1,10 @@
 //! Build script: Tauri context plus copying the pinned `Microsoft.Management.Deployment.winmd`
-//! next to `wingui.exe`.
+//! next to `win-package-hub.exe`.
 //!
 //! COM uses the WinMD for Metadata-Based Marshaling of the out-of-proc winget interfaces;
 //! without it next to the executable, typed activation fails with `0x80073D54`
-//! (`winmd_missing`). The installer (T6.1) must ship the same WinMD next to `wingui.exe` and
-//! next to `wingui-helper.exe`.
+//! (`winmd_missing`). The installer (T6.1) must ship the same WinMD next to `win-package-hub.exe` and
+//! next to `win-package-hub-helper.exe`.
 
 use std::env;
 use std::fs;

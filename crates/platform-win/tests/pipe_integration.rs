@@ -18,7 +18,7 @@ const APP_VERSION: &str = "0.1.0";
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn unique_pipe_name(tag: &str) -> String {
-    format!("wingui-test-{tag}-{}", Uuid::new_v4().simple())
+    format!("win-package-hub-test-{tag}-{}", Uuid::new_v4().simple())
 }
 
 fn frame_to_io(err: FrameError) -> io::Error {

@@ -353,7 +353,7 @@ async fn machine_scope_jobs_route_to_helper_reuse_connection_and_map_opspecs() {
     let launch = &transport.launches()[0];
     assert!(launch
         .pipe_name
-        .starts_with(&format!("wingui-helper-{}-", std::process::id())));
+        .starts_with(&format!("win-package-hub-helper-{}-", std::process::id())));
     assert_eq!(launch.nonce.len(), 64);
     assert_eq!(launch.app_version, APP_VERSION);
     assert!(
@@ -841,7 +841,7 @@ async fn uac_declined_maps_to_helper_uac_declined_and_next_job_relaunches() {
 async fn launch_failures_map_to_helper_error_codes() {
     let cases = [
         (
-            HelperLaunchError::NotFound(r"C:\wingui\wingui-helper.exe".into()),
+            HelperLaunchError::NotFound(r"C:\win-package-hub\win-package-hub-helper.exe".into()),
             "helper_not_found",
             false,
         ),

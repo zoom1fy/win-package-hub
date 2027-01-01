@@ -1,4 +1,4 @@
-# IPC-контракт `wingui` (Tauri 2 backend ↔ frontend)
+# IPC-контракт `win-package-hub` (Tauri 2 backend ↔ frontend)
 
 Документ описывает контракт между Tauri-бэкендом (`apps/desktop/src-tauri`) и будущим
 фронтендом (T1.4). Источник истины — код: DTO и `ApiError` в
@@ -163,12 +163,12 @@ accessor'ов — `camelCase`, IPC-имена — `snake_case` (Tauri сам п�
   prune логируются как `warn` и не отменяют сохранение настроек.
 - `getDiagnostics`: собирает отчёт best-effort (никогда не падает; проблемы сбора попадают в
   `warnings`): версия приложения, ОС (Windows build), `data_dir`, `log_dir`/`job_log_dir`,
-  список файлов `logs/wingui.log.*`, версия схемы БД, настройки, провайдеры (id/status/
+  список файлов `logs/win-package-hub.log.*`, версия схемы БД, настройки, провайдеры (id/status/
   capabilities), `helper_state`, `settings_load_warning`, число активных job'ов, до 20
   последних `failed`/`interrupted` job'ов, хвост приложения-лога (~16 КБ / 200 строк) и
   готовый UTF-8 текст отчёта в `text`.
 - `exportDiagnostics`: собирает диагностику, открывает нативный диалог сохранения **в Rust**
-  (`rfd::FileDialog`, фильтр `*.txt`, имя `wingui-diagnostics.txt`) и пишет `text` в UTF-8.
+  (`rfd::FileDialog`, фильтр `*.txt`, имя `win-package-hub-diagnostics.txt`) и пишет `text` в UTF-8.
   Отмена диалога → `{ saved: false, path: null, bytes: 0 }`; путь никогда не приходит из
   WebView. Ошибка записи → `ApiError { code: "io_error" }`.
 - `openLogsFolder`: открывает `<data_dir>/logs` в Проводнике (`explorer.exe <path>`,
@@ -221,7 +221,7 @@ accessor'ов — `camelCase`, IPC-имена — `snake_case` (Tauri сам п�
   `helper_version_mismatch`, `helper_protocol_error`, `helper_timeout`, `helper_lost`,
   `helper_busy`.
 - Маршрутизация (T4.2): `install`/`uninstall`/`upgrade` с `scope: "machine"` получают
-  `execution: "elevated"` и исполняются helper'ом (провайдер в процессе `wingui.exe` не
+  `execution: "elevated"` и исполняются helper'ом (провайдер в процессе `win-package-hub.exe` не
   вызывается); `user`/`any` — `execution: "local"`. `UpgradeAll` берёт scope из кандидата
   (`user → user`, `machine → machine` → elevated, `unknown → any` → local).
 - Elevated job: `queued → waiting_for_elevation` (запуск helper/UAC/handshake/ожидание
@@ -296,7 +296,7 @@ retryable, details? }`), а не в `ApiError` (`helper_stop`/`helper_restart` �
 возвращают `ApiError.code = "conflict"`):
 
 - `helper_uac_declined` (UAC отклонён; `retryable: false`), `helper_not_found` (нет
-  `wingui-helper.exe`; `false`), `helper_launch_failed` (`true`), `helper_connect_timeout`
+  `win-package-hub-helper.exe`; `false`), `helper_launch_failed` (`true`), `helper_connect_timeout`
   (`true`), `helper_timeout` (таймаут `Accepted`/handshake/отмены; `true`),
   `helper_busy` (`true`), `helper_protocol_error` (`false`), `helper_handshake_failed`
   (`false`), `helper_version_mismatch` (`false`).
@@ -367,13 +367,15 @@ retryable, details? }`), а не в `ApiError` (`helper_stop`/`helper_restart` �
 
 ## 6. Tauri-конфигурация, окно, безопасность
 
-- `tauri.conf.json` (schema v2): `productName: "wingui"`, identifier `com.wingui.desktop`,
+- `tauri.conf.json` (schema v2): `productName: "win-package-hub"`, identifier `com.winpackagehub.desktop`,
   version `0.1.0`; `devUrl: "http://localhost:1420"`, `frontendDist: "../dist"`,
   `beforeDevCommand: "npm run dev"`, `beforeBuildCommand: "npm run build"`.
 - Окно `main`: 1280×820 (min 1000×680), `center`, `resizable`, **`visible: false`** — показывается
   командой `ui_ready` (show + unminimize + set_focus) или fallback-таймером через 3 с.
-- `bundle.active = false` (установщик — T6.1); `icons/icon.ico` — временная заглушка
-  (сгенерирована для T1.3, брендинг — T6.1).
+- `bundle.active = false` (установщик — T6.1); `bundle.icon` — `icons/32x32.png`,
+  `icons/128x128.png`, `icons/icon.png` и мультиразмерный `icons/icon.ico` в стиле SIGNAL
+  (графитовая плитка с лаймовой «W» и точкой-сигналом; генерируется `scripts/gen-icons.ps1`,
+  используется для окна и трея).
 - Capabilities: `capabilities/default.json` — только окно `main` и `["core:default"]`
   (включает `core:event:default`: listen/unlisten/emit/emit-to). Никаких shell/fs/dialog/opener/
   updater плагинов нет; все привилегированные операции — через типизированные команды.
@@ -392,25 +394,26 @@ retryable, details? }`), а не в `ApiError` (`helper_stop`/`helper_restart` �
   (Metadata-Based Marshaling) рядом с исполняемым файлом — иначе `0x80073D54` / причина
   `winmd_missing`. `apps/desktop/src-tauri/build.rs` после `tauri_build::build()` копирует
   `crates/winget/third_party/microsoft.windowspackagemanager.cominterop.1.29.380/Microsoft.Management.Deployment.winmd`
-  в `target/<profile>/` (рядом с `wingui.exe`, для debug и release; копия перезаписывается
+  в `target/<profile>/` (рядом с `win-package-hub.exe`, для debug и release; копия перезаписывается
   только при изменении байтов, `cargo:rerun-if-changed` на исходник). Установщик T6.1 обязан
-  класть тот же WinMD рядом с `wingui.exe` и `wingui-helper.exe`.
+  класть тот же WinMD рядом с `win-package-hub.exe` и `win-package-hub-helper.exe`.
 
 ## 7. Переменные окружения и режимы
 
 | Переменная | Значение | Поведение |
 |---|---|---|
-| `WINGUI_FAKE_PROVIDER` | не задана / `0` / `false` / `off` / `no` / любое другое значение | **режим по умолчанию**: реальный `WingetProvider` (id провайдера `winget`, `RuntimeMode::Winget`) |
-| `WINGUI_FAKE_PROVIDER` | `1`, `true`, `on`, `yes` (без учёта регистра, пробелы по краям игнорируются) | `FakeProvider::demo()` с задержками (см. ниже), id провайдера `fake` (`RuntimeMode::Fake`) |
-| `WINGUI_DATA_DIR` | путь | переопределяет каталог данных (иначе `%LOCALAPPDATA%\com.wingui.desktop` — `app_local_data_dir()`) |
-| `WINGUI_LOG` | строка фильтра tracing (напр. `info`, `debug`, `wingui_desktop_lib=trace`) | если не задана — `RUST_LOG`, иначе `info` |
+| `WPH_FAKE_PROVIDER` | не задана / `0` / `false` / `off` / `no` / любое другое значение | **режим по умолчанию**: реальный `WingetProvider` (id провайдера `winget`, `RuntimeMode::Winget`) |
+| `WPH_FAKE_PROVIDER` | `1`, `true`, `on`, `yes` (без учёта регистра, пробелы по краям игнорируются) | `FakeProvider::demo()` с задержками (см. ниже), id провайдера `fake` (`RuntimeMode::Fake`) |
+| `WPH_DATA_DIR` | путь | переопределяет каталог данных (иначе `%LOCALAPPDATA%\com.winpackagehub.desktop` — `app_local_data_dir()`) |
+| `WPH_LOG` | строка фильтра tracing (напр. `info`, `debug`, `wingui_desktop_lib=trace`) | если не задана — `RUST_LOG`, иначе `info` |
+| `WPH_HELPER_PATH` | путь к exe | переопределяет путь к elevated helper'у (иначе `win-package-hub-helper.exe` рядом с `win-package-hub.exe`) |
 
 В каталоге данных runtime хранит `settings.json`, `jobs.sqlite3` (SQLite WAL) и `logs/jobs/`
 (логи job'ов: `logs/jobs/<job_id>.log`). Логи приложения лежат рядом:
-`logs/wingui.log.YYYY-MM-DD` (daily rolling UTC, `tracing-appender`, non-blocking writer;
+`logs/win-package-hub.log.YYYY-MM-DD` (daily rolling UTC, `tracing-appender`, non-blocking writer;
 в debug дополнительно stdout, в release — stderr). Каталог создаётся при старте; при ошибке
 создания/открытия пишется предупреждение в stderr и tracing остаётся только консольным.
-Файлы `wingui.log*` старше 14 дней удаляются при старте (`prune_old_app_logs`).
+Файлы `win-package-hub.log*` старше 14 дней удаляются при старте (`prune_old_app_logs`).
 
 При старте в лог пишется `tracing::info!` с `runtime_mode = "winget" | "fake"` (или
 `"no-providers"` для тестового `RuntimeMode::NoProviders`) и `data_dir`. В tracing также
@@ -439,9 +442,9 @@ prune логируются `tracing::warn!` и не роняют старт/со
   `com_activation_failed`, `no_usable_sources`, `version_unavailable`, `sources_unavailable`,
   `worker_unavailable`, `timeout`, ...). Фронтенд показывает `ProviderGate` с диагностикой и
   кнопкой «Повторить проверку» (`refresh_provider_status`).
-- `WingetProvider` требует `Microsoft.Management.Deployment.winmd` рядом с `wingui.exe`
+- `WingetProvider` требует `Microsoft.Management.Deployment.winmd` рядом с `win-package-hub.exe`
   (см. §6); при сборке его кладёт `build.rs` (`target/debug`, `target/release`), а установщик
-  T6.1 обязан положить его рядом с `wingui.exe` и `wingui-helper.exe`.
+  T6.1 обязан положить его рядом с `win-package-hub.exe` и `win-package-hub-helper.exe`.
 - `list_installed`/`list_upgrades`/`search_packages`/`get_package_details` работают через
   реальный COM/CLI. Id установленных пакетов включают ARP/MSIX-идентификаторы
   (`ARP\Machine\X64\App Name_is1`, `ARP\Machine\X64\{GUID}`, `MSIX\...`) и проходят
@@ -449,7 +452,7 @@ prune логируются `tracing::warn!` и не роняют старт/со
   ведущие/завершающие пробелы, управляющие символы, длина > 256). `details` по ARP-id без
   источника ищет пакет в удалённом каталоге и возвращает `not_found` (read-only).
 
-### Fake-режим (`WINGUI_FAKE_PROVIDER=1`)
+### Fake-режим (`WPH_FAKE_PROVIDER=1`)
 
 Демо-каталог `Git.Git`, `Mozilla.Firefox`, `Microsoft.VisualStudioCode`, `7zip.7zip`,
 `Notepad++.Notepad++`; установлены `Git.Git 2.46.0` (апгрейд до `2.47.1`), `Mozilla.Firefox
@@ -464,7 +467,7 @@ Tauri-режима (`src/bootstrap.rs`): задержка старта мута�
   `1|true|on|yes` (case-insensitive) → `Fake`, иначе → `Winget`. `NoProviders` оставлен
   только для тестов пути с пустым реестром провайдеров.
 - `wingui-testkit` остаётся обычной зависимостью `wingui-desktop`: `FakeProvider` нужен в
-  рантайме под `WINGUI_FAKE_PROVIDER=1` для разработки/демо; крейт маленький и не содержит
+  рантайме под `WPH_FAKE_PROVIDER=1` для разработки/демо; крейт маленький и не содержит
   Windows-кода. T6.1 может вынести его за cargo-feature, если release-сборка не должна
   содержать fake вовсе.
 - Команды/события/DTO не менялись (`apps/desktop/src/bindings.ts` перегенерирован без

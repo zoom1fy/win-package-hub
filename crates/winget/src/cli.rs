@@ -460,13 +460,13 @@ mod tests {
 
     #[test]
     fn export_args_include_output_versions_and_disable_interactivity() {
-        let args = build_export_args(Path::new(r"C:\Temp\wingui-export.json"));
+        let args = build_export_args(Path::new(r"C:\Temp\win-package-hub-export.json"));
         assert_eq!(
             args,
             vec![
                 "export",
                 "-o",
-                r"C:\Temp\wingui-export.json",
+                r"C:\Temp\win-package-hub-export.json",
                 "--include-versions",
                 "--disable-interactivity"
             ]

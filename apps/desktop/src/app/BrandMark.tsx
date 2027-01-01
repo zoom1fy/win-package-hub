@@ -1,5 +1,5 @@
 /**
- * SIGNAL application mark: a rounded accent tile with the wingui "W" stroke and a small
+ * SIGNAL application mark: a rounded accent tile with the win-package-hub "W" stroke and a small
  * signal dot. Drawn inline (no external assets) and driven by tokens in both themes.
  */
 export function BrandMark({ size = 30 }: { size?: number }) {

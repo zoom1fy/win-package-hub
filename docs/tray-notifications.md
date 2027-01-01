@@ -1,6 +1,6 @@
 # Tray, single instance, уведомления и завершение (T5.3)
 
-Документ описывает поведение desktop-оболочки `wingui` в части системного трея,
+Документ описывает поведение desktop-оболочки `win-package-hub` в части системного трея,
 single-instance, close-to-tray, подтверждения выхода при активных операциях и нативных
 уведомлений Windows. IPC-контракт (`docs/ipc.md`) не менялся: новых команд и событий нет,
 `apps/desktop/src/bindings.ts` не изменялся, capabilities остались `core:default` (фронтенд
@@ -37,7 +37,7 @@ single-instance, close-to-tray, подтверждения выхода при �
 ### Single instance
 
 `tauri-plugin-single-instance` (`2.5.5`) регистрируется первым плагином. Второй запуск
-`wingui.exe` не доходит до `setup`: плагин передаёт аргументы и cwd первому процессу
+`win-package-hub.exe` не доходит до `setup`: плагин передаёт аргументы и cwd первому процессу
 (`AllowSetForegroundWindow` для его окна) и завершается с кодом `0`. Колбэк первого процесса
 `lifecycle::on_second_instance` вызывает `show_main_window` (show + unminimize + set_focus) —
 окно появляется и на переднем плане, даже если было скрыто в трей. В лог пишутся
@@ -47,8 +47,9 @@ single-instance, close-to-tray, подтверждения выхода при �
 ### Tray
 
 - Иконка: `TrayIconBuilder::with_id("main-tray")`, иконка — `app.default_window_icon()`
-  (из `bundle.icon`, `icons/icon.ico`), tooltip `wingui`, `show_menu_on_left_click(false)`.
-- Меню: «Открыть wingui» (`open`) → show/unminimize/focus; separator; «Выход» (`exit`) →
+  (из `bundle.icon`, `icons/icon.ico` — SIGNAL-иконка), tooltip `win-package-hub`,
+  `show_menu_on_left_click(false)`.
+- Меню: «Открыть win-package-hub» (`open`) → show/unminimize/focus; separator; «Выход» (`exit`) →
   `request_exit`.
 - Клик левой кнопкой: одиночный клик переключает окно (видимо → скрыть в трей, скрыто →
   показать/сфокусировать). Двойной клик всегда показывает/фокусирует окно.
@@ -88,7 +89,7 @@ single-instance, close-to-tray, подтверждения выхода при �
 | false | false | 0 | `ExitNow`: `mark_exiting()` + `app.exit(0)` |
 | false | false | >0 | `ConfirmExit`: диалог |
 
-Диалог подтверждения — `rfd::MessageDialog` (`Warning`, `YesNo`, заголовок «Выход из wingui»,
+Диалог подтверждения — `rfd::MessageDialog` (`Warning`, `YesNo`, заголовок «Выход из win-package-hub»,
 текст «Есть активные операции. Остановить их и выйти?»), показывается в
 `tauri::async_runtime::spawn_blocking`, event loop не блокируется. Флаг открытого диалога —
 `DesktopState::begin_exit_dialog()` (atomic compare-exchange). «Нет» — приложение продолжает
@@ -168,10 +169,10 @@ job'ов/батчей (`HashMap` по id), поэтому уведомление
 ## Smoke-проверка (2026-12-31)
 
 Сборка: `cd apps/desktop; npm run tauri -- build --debug --no-bundle` →
-`target\debug\wingui.exe` (debug, встроенный фронтенд). Все сценарии — `WINGUI_FAKE_PROVIDER=1`,
-отдельный временный `WINGUI_DATA_DIR` в `%TEMP%\opencode\wingui-smoke\dataN`; реальные
+`target\debug\win-package-hub.exe` (debug, встроенный фронтенд). Все сценарии — `WPH_FAKE_PROVIDER=1`,
+отдельный временный `WPH_DATA_DIR` в `%TEMP%\opencode\win-package-hub-smoke\dataN`; реальные
 установки/UAC не использовались. Вспомогательные скрипты smoke лежат только в
-`%TEMP%\opencode\wingui-smoke` (в репозиторий не добавлялись). Сообщения окну отправлялись
+`%TEMP%\opencode\win-package-hub-smoke` (в репозиторий не добавлялись). Сообщения окну отправлялись
 через Win32: `PostMessage(hwnd, WM_CLOSE)` — окну `main`; tray-клики — `PostMessage` окну
 `tray_icon_app` (`WM_USER_TRAYICON = 6002`, `lparam` = `WM_LBUTTONUP`/`WM_LBUTTONDBLCLK`);
 подтверждение диалога — `WM_COMMAND` с `IDYES=6` / `IDNO=7`. Задания создавались через CDP
@@ -211,14 +212,14 @@ job'ов/батчей (`HashMap` по id), поэтому уведомление
   скрытом окне: job `succeeded` → в логе
   `notification shown title=Установлено: Install Mozilla.Firefox body=Версия 134.0`; окно
   осталось скрытым. Отмена `fake:7zip.7zip` → `notification shown title=Отменено: Install 7zip.7zip body=Операция отменена`.
-- После теста: процессов wingui нет, порт 9222 не слушается. Реальный показ тоста Windows —
+- После теста: процессов win-package-hub нет, порт 9222 не слушается. Реальный показ тоста Windows —
   см. «Ручные проверки».
 
 ### Тест 4 — подтверждение выхода при активных job'ах (`ui.close_to_tray = false`)
 
 - pid1=27300. Раунд 1: 2 активных job'а (`fake:Git.Git`, `fake:Mozilla.Firefox`), `WM_CLOSE` →
   окно не закрылось (`prevent_close`), появилось нативное окно `#32770` с заголовком
-  «Выход из wingui»; в логе `main window close requested with active jobs: confirming exit active_jobs=2`
+  «Выход из win-package-hub»; в логе `main window close requested with active jobs: confirming exit active_jobs=2`
   и `active jobs present; showing the exit confirmation dialog`. Ответ «Нет» (`WM_COMMAND
   IDNO=7`): `exit cancelled by user; keeping the application running result=No`, процесс жив,
   окно видимо, job'ы доработали до `succeeded`.
@@ -239,7 +240,7 @@ job'ов/батчей (`HashMap` по id), поэтому уведомление
   (`main window shown reason="tray double click"`), через 950 мс остаётся видимым — отложенный
   одиночный toggle отменён, завершающий `WM_LBUTTONUP` поглощён.
 
-После всех тестов процессов `wingui` нет, порт 9222 свободен.
+После всех тестов процессов `win-package-hub` нет, порт 9222 свободен.
 
 ## Ручные проверки и ограничения
 
@@ -252,9 +253,9 @@ job'ов/батчей (`HashMap` по id), поэтому уведомление
   «уведомление принято плагином без ошибки API», а не гарантию видимого тоста. Фактическое
   появление/вид/клик по тосту нужно проверить вручную на установленной сборке после T6.1.
 - **Иконка и меню трея.** Создание трея и обработчики кликов проверены логом и имитацией
-  сообщений; визуальный вид иконки в области уведомлений (сейчас — временная
-  `icons/icon.ico`, брендинг в T6.1) и ручные клики по пунктам меню «Открыть wingui»/«Выход»
-  мышью — ручная проверка. Пункты меню вызывают те же `show_main_window` / `request_exit`,
+  сообщений; визуальный вид SIGNAL-иконки (`icons/icon.ico`) в области уведомлений и ручные
+  клики по пунктам меню «Открыть win-package-hub»/«Выход» мышью — ручная проверка. Пункты меню
+  вызывают те же `show_main_window` / `request_exit`,
   что проверены в тестах 1, 4, 5 и unit-тестами; ветка «Выход» без активных job'ов
   (`exit_now` → `app.exit(0)`) отдельно проверяется этим же путём при ручном клике.
 - **Тексты.** Пункты меню трея, заголовок/текст диалога подтверждения и тексты уведомлений
@@ -270,8 +271,8 @@ job'ов/батчей (`HashMap` по id), поэтому уведомление
   применении обновления (`tauri-plugin-updater`) учитывать активные job'ы через
   `svc.list_jobs()`; при желании — tooltip трея с числом активных операций (обновлять по
   событиям `JobUpdated`/`BatchUpdated`).
-- **T6.1 (установщик/брендинг):** регистрация AUMID (ярлык/установщик) для реальных тостов
-  Windows; брендированная иконка трея; проверка тостов, иконки и меню трея на установленной
+- **T6.1 (установщик):** регистрация AUMID (ярлык/установщик) для реальных тостов
+  Windows; проверка тостов, иконки и меню трея на установленной
   сборке.
 - **T6.2 (QA-матрица):** ручные сценарии — клики по меню трея, тост при скрытом окне и в
   фокусе, отмена/выход при активных job'ах, второй экземпляр, поведение при `helper_lost`.

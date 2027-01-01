@@ -5,7 +5,7 @@
 //!
 //! Win32 (and therefore Tokio) expects the full pipe path
 //! `\\.\pipe\<name>`. [`resolve_pipe_path`] accepts either a short name
-//! (`wingui-helper`) or an already prefixed path and returns the full path.
+//! (`win-package-hub-helper`) or an already prefixed path and returns the full path.
 //! [`PipeServer::bind`] and [`PipeClient::connect`] accept both forms.
 //!
 //! # Sequential connections
@@ -559,16 +559,16 @@ mod tests {
     #[test]
     fn resolve_pipe_path_accepts_short_and_full_names() {
         assert_eq!(
-            resolve_pipe_path("wingui-helper").unwrap(),
-            r"\\.\pipe\wingui-helper"
+            resolve_pipe_path("win-package-hub-helper").unwrap(),
+            r"\\.\pipe\win-package-hub-helper"
         );
         assert_eq!(
-            resolve_pipe_path(r"\\.\pipe\wingui-helper").unwrap(),
-            r"\\.\pipe\wingui-helper"
+            resolve_pipe_path(r"\\.\pipe\win-package-hub-helper").unwrap(),
+            r"\\.\pipe\win-package-hub-helper"
         );
         assert_eq!(
-            resolve_pipe_path("wingui-test-1234-abcd").unwrap(),
-            r"\\.\pipe\wingui-test-1234-abcd"
+            resolve_pipe_path("win-package-hub-test-1234-abcd").unwrap(),
+            r"\\.\pipe\win-package-hub-test-1234-abcd"
         );
     }
 

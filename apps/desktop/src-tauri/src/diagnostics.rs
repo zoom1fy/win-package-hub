@@ -133,7 +133,7 @@ async fn collect_recent_failures(
     items.iter().map(DiagnosticsFailureDto::from).collect()
 }
 
-/// Lists application log files in `log_dir` (`wingui.log*`), newest modification first.
+/// Lists application log files in `log_dir` (`win-package-hub.log*`), newest modification first.
 pub fn list_app_log_files(log_dir: &Path) -> io::Result<Vec<PathBuf>> {
     let entries = match std::fs::read_dir(log_dir) {
         Ok(entries) => entries,
@@ -303,7 +303,7 @@ pub fn os_description() -> String {
 /// Renders the human-readable UTF-8 report stored in [`DiagnosticsDto::text`].
 pub fn render_diagnostics_text(dto: &DiagnosticsDto) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "wingui diagnostics");
+    let _ = writeln!(out, "win-package-hub diagnostics");
     let _ = writeln!(out, "generated_at: {}", dto.generated_at);
     let _ = writeln!(out, "app_version: {}", dto.app_version);
     let _ = writeln!(out, "os: {}", dto.os);

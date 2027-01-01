@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare a release PR for wingui.
+"""Prepare a release PR for win-package-hub.
 
 What it does (used by .github/workflows/release-prepare.yml):
 
@@ -225,7 +225,7 @@ def build_pr_body(version: str, previous_version: str, section: str, last_tag: s
         "### What happens when this PR is merged\n\n"
         "1. CI runs on `main`.\n"
         f"2. The **Release Tag** workflow creates tag `v{version}` (if missing) and calls **Release**.\n"
-        f"3. **Release** builds `wingui.exe`, `wingui-helper.exe`, "
+        f"3. **Release** builds `win-package-hub.exe`, `win-package-hub-helper.exe`, "
         "`Microsoft.Management.Deployment.winmd`, zips them and publishes a GitHub Release "
         "with `SHA256SUMS.txt`.\n\n"
         "### Checklist\n\n"
@@ -461,7 +461,7 @@ def publish_pull_request(branch: str, base: str, version: str, body: str) -> str
     run(["git", "commit", "-m", f"chore(release): v{version}"])
     run(["git", "push", "--force", "origin", f"HEAD:refs/heads/{branch}"])
 
-    body_fd, body_path = tempfile.mkstemp(prefix="wingui-release-pr-", suffix=".md")
+    body_fd, body_path = tempfile.mkstemp(prefix="win-package-hub-release-pr-", suffix=".md")
     try:
         with os.fdopen(body_fd, "w", encoding="utf-8") as handle:
             handle.write(body)
@@ -516,7 +516,7 @@ def publish_pull_request(branch: str, base: str, version: str, body: str) -> str
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Prepare a wingui release PR from Conventional Commits")
+    parser = argparse.ArgumentParser(description="Prepare a win-package-hub release PR from Conventional Commits")
     parser.add_argument("--repo-dir", default=os.environ.get("REPO_DIR", "."), help="Repository root")
     parser.add_argument(
         "--bump",

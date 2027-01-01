@@ -75,7 +75,7 @@ export function HelperCard() {
           <div>
             <h2 className="provider-card-lg__name">{t("helper.title")}</h2>
             <div className="provider-card-lg__id">
-              <code className="code-chip">wingui-helper</code>
+              <code className="code-chip">win-package-hub-helper</code>
               {helper.state === "active" ? (
                 <span>{t("provider.version", { version: helper.version })}</span>
               ) : null}

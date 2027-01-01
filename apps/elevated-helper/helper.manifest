@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="wingui.helper" version="0.1.0.0" processorArchitecture="*"/>
-  <description>wingui elevated helper</description>
+  <assemblyIdentity type="win32" name="win-package-hub.helper" version="0.1.0.0" processorArchitecture="*"/>
+  <description>win-package-hub elevated helper</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>

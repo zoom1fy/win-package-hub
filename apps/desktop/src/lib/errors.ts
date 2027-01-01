@@ -38,11 +38,11 @@ const HELPER_CODE_MAP: Record<string, CodeInfo> = {
   },
   helper_not_found: {
     title: "Помощник повышения прав не найден",
-    hint: "wingui-helper.exe не найден рядом с приложением. Пересоберите или переустановите wingui.",
+    hint: "win-package-hub-helper.exe не найден рядом с приложением. Пересоберите или переустановите win-package-hub.",
   },
   helper_launch_failed: {
     title: "Не удалось запустить помощника",
-    hint: "Проверьте, что wingui-helper.exe доступен, и повторите операцию.",
+    hint: "Проверьте, что win-package-hub-helper.exe доступен, и повторите операцию.",
   },
   helper_connect_timeout: {
     title: "Помощник не ответил вовремя",
@@ -50,11 +50,11 @@ const HELPER_CODE_MAP: Record<string, CodeInfo> = {
   },
   helper_handshake_failed: {
     title: "Ошибка согласования с помощником",
-    hint: "Перезапустите приложение или переустановите wingui.",
+    hint: "Перезапустите приложение или переустановите win-package-hub.",
   },
   helper_version_mismatch: {
     title: "Версия помощника не совпадает",
-    hint: "Версия wingui-helper.exe не совпадает с приложением. Перезапустите приложение или переустановите wingui.",
+    hint: "Версия win-package-hub-helper.exe не совпадает с приложением. Перезапустите приложение или переустановите win-package-hub.",
   },
   helper_protocol_error: {
     title: "Ошибка протокола помощника",
@@ -276,7 +276,7 @@ interface ProviderReasonInfo {
 const PROVIDER_REASONS: Record<string, ProviderReasonInfo> = {
   winmd_missing: {
     text: "Не найден компонент Windows.Management.Deployment (winmd).",
-    hint: "Файл Microsoft.Management.Deployment.winmd должен лежать рядом с wingui.exe. Переустановите или пересоберите приложение.",
+    hint: "Файл Microsoft.Management.Deployment.winmd должен лежать рядом с win-package-hub.exe. Переустановите или пересоберите приложение.",
   },
   app_installer_missing: {
     text: "App Installer (winget) не установлен или не зарегистрирован.",

@@ -1,7 +1,7 @@
 # Elevated helper: протокол, транспорт, безопасность и исполнение мутаций (T0.4 + T4.1)
 
 Документ фиксирует протокол `wingui-helper-proto`, named-pipe транспорт и
-Win32-обёртки `wingui-platform-win`, а также рабочий сервер `wingui-helper.exe`,
+Win32-обёртки `wingui-platform-win`, а также рабочий сервер `win-package-hub-helper.exe`,
 который выполняет `Install`/`Uninstall`/`Upgrade` через `WingetProvider` с
 потоковым прогрессом, логами и отменой (T4.1).
 
@@ -16,7 +16,7 @@ medium-IL процессе, провайдер — `FakeProvider`). Реальн
 |---|---|---|
 | `wingui-helper-proto` | `crates/helper-proto/**` | wire-DTO, кодек кадров, handshake, nonce |
 | `wingui-platform-win` | `crates/platform-win/**` | named pipe server/client (DACL, split), impersonation/SID/PID/путь образа, Job Object, `ShellExecuteExW runas` |
-| `wingui-helper` (`wingui-helper.exe`) | `apps/elevated-helper/**` | сервер: handshake, проверка клиента, jobs через `PackageProvider`, логи, манифест, копирование WinMD |
+| `wingui-helper` (`win-package-hub-helper.exe`) | `apps/elevated-helper/**` | сервер: handshake, проверка клиента, jobs через `PackageProvider`, логи, манифест, копирование WinMD |
 | этот документ | `docs/poc-helper.md` | протокол, безопасность, запуск, ограничения |
 
 `helper-proto` самодостаточен и не зависит от `wingui-core`: wire-DTO собраны из
@@ -41,13 +41,13 @@ wire-DTO живёт в `apps/elevated-helper/src/convert.rs` (сторона hel
   `apps/elevated-helper/build.rs` копирует закреплённый WinMD
   (`crates/winget/third_party/microsoft.windowspackagemanager.cominterop.1.29.380/`)
   в `target/<profile>/Microsoft.Management.Deployment.winmd` рядом с
-  `wingui-helper.exe`. **Установщик T6.1 обязан класть этот WinMD рядом с
-  `wingui-helper.exe` и рядом с `wingui.exe` (T2.2).**
+  `win-package-hub-helper.exe`. **Установщик T6.1 обязан класть этот WinMD рядом с
+  `win-package-hub-helper.exe` и рядом с `win-package-hub.exe` (T2.2).**
 
 ## Модель доверия, handshake и проверка клиента
 
 ```
-wingui.exe (medium IL)                                  wingui-helper.exe (high IL)
+win-package-hub.exe (medium IL)                                  win-package-hub-helper.exe (high IL)
   generate_nonce() -> 32 random bytes hex (64 chars)
   ShellExecuteExW(runas, --pipe-name, --nonce, --app-version, --client-sid, ...)
         │  UAC prompt (пользователь подтверждает)
@@ -61,7 +61,7 @@ wingui.exe (medium IL)                                  wingui-helper.exe (high 
         │                                                       OpenThreadToken(TokenUser)
         │                                                       SID == --client-sid (иначе client_rejected)
         │                                                       PID + process_image_path → имя образа
-        │                                                       == --require-client-name (wingui.exe)
+        │                                                       == --require-client-name (win-package-hub.exe)
         │                                                       validate_hello_with_winget(...)
         │  ServerMsg::HelloAck { protocol, helper_version, winget_version }
         ◄──────────────────────────────────────────────────┤  (при ошибке: Error + закрытие)
@@ -196,14 +196,14 @@ JSON-представление: перечисления — internally tagged 
 ## Имена pipe и DACL
 
 - Полный путь: `\\.\pipe\<name>`; префикс — `PIPE_NAME_PREFIX = r"\\.\pipe\"`.
-- Имя по умолчанию (без префикса): `DEFAULT_PIPE_NAME = "wingui-helper"`.
+- Имя по умолчанию (без префикса): `DEFAULT_PIPE_NAME = "win-package-hub-helper"`.
 - `<name>` непустое, ≤ 200 символов, без управляющих символов и `\`/`/`.
 - Сервер создаёт первый экземпляр с `FILE_FLAG_FIRST_PIPE_INSTANCE` и держит один
   ожидающий экземпляр постоянно: после `accept()` следующий экземпляр создаётся до
   возврата соединения (с тем же security descriptor), поэтому переподключение не
   ловит `ERROR_FILE_NOT_FOUND`.
 - Для реального запуска T4.2 генерирует уникальное имя на запуск (например,
-  `wingui-helper-<pid>-<random>`), чтобы исключить столкновение с другим
+  `win-package-hub-helper-<pid>-<random>`), чтобы исключить столкновение с другим
   экземпляром.
 
 Безопасность pipe (`platform-win::security`, `platform-win::pipe`):
@@ -252,9 +252,9 @@ JSON-представление: перечисления — internally tagged 
 Ограничения модели безопасности (остаток на T4.4/T6.1 и последующие задачи):
 
 - **Подпись клиента (Authenticode / WinVerifyTrust) не проверяется.** Сейчас
-  защита — DACL + SID + (опционально) имя образа `wingui.exe` + 256-битный
-  nonce. Подмена/подделка `wingui.exe` в каталоге пользователя до T6.1
-  (установка в `%ProgramFiles%\wingui\`, подпись) не отсекается. Решение —
+  защита — DACL + SID + (опционально) имя образа `win-package-hub.exe` + 256-битный
+  nonce. Подмена/подделка `win-package-hub.exe` в каталоге пользователя до T6.1
+  (установка в `%ProgramFiles%\win-package-hub\`, подпись) не отсекается. Решение —
   T4.4/T6.1 (подпись helper'а и клиента, проверка издателя/хеша).
 - **Нет теста с реальным другим пользователем/низким IL и с UAC.** В medium-IL
   тестах «чужой» SID (`S-1-5-18`) проверяется так: `connect` получает
@@ -268,10 +268,10 @@ JSON-представление: перечисления — internally tagged 
 - **Elevation-диалог UAC и запуск `ShellExecuteExW runas`** в тестах не
   выполняются (см. `docs/poc-helper.md` ниже и T4.4).
 
-## Аргументы `wingui-helper.exe`
+## Аргументы `win-package-hub-helper.exe`
 
 ```
-wingui-helper --pipe-name <name> --nonce <64 hex chars> --app-version <version>
+win-package-hub-helper --pipe-name <name> --nonce <64 hex chars> --app-version <version>
               [--client-sid <SID>] [--log-file <path>]
               [--require-client-name <exe> | --no-client-name-check]
               [--idle-timeout-sec <seconds>]
@@ -283,8 +283,8 @@ wingui-helper --pipe-name <name> --nonce <64 hex chars> --app-version <version>
 | `--nonce <hex>` | да | 64 hex-символа (32 случайных байта) |
 | `--app-version <ver>` | да | ожидаемая версия клиента; helper отвечает ею же в `HelloAck.helper_version` |
 | `--client-sid <SID>` | нет (production — да) | SID пользователя-клиента; валидируется и канонизируется. Если не задан — helper пишет предупреждение в лог и использует SID своего процесса (fallback для тестов/ручного запуска). T4.2 передаёт SID явно |
-| `--log-file <path>` | нет | путь лог-файла; по умолчанию `%PROGRAMDATA%\wingui\logs\helper.log` (`ProgramData` из окружения, иначе `C:\ProgramData`). Если файл/каталог недоступен — предупреждение и fallback в stderr |
-| `--require-client-name <exe>` | нет | требуемое имя файла образа клиента (без пути, сравнение case-insensitive); по умолчанию `wingui.exe` |
+| `--log-file <path>` | нет | путь лог-файла; по умолчанию `%PROGRAMDATA%\win-package-hub\logs\helper.log` (`ProgramData` из окружения, иначе `C:\ProgramData`). Если файл/каталог недоступен — предупреждение и fallback в stderr |
+| `--require-client-name <exe>` | нет | требуемое имя файла образа клиента (без пути, сравнение case-insensitive); по умолчанию `win-package-hub.exe` |
 | `--no-client-name-check` | нет | отключает проверку имени образа клиента (взаимоисключимо с `--require-client-name`) |
 | `--idle-timeout-sec <N>` | нет | 1..=86400, по умолчанию 600 (10 мин) |
 | `--help`, `-h` | нет | печатает usage и выходит с кодом 0 |
@@ -427,9 +427,9 @@ wingui-helper --pipe-name <name> --nonce <64 hex chars> --app-version <version>
 ## Логирование
 
 - `run_server` создаёт простой файловый логгер: `--log-file` (по умолчанию
-  `%PROGRAMDATA%\wingui\logs\helper.log`), каталог создаётся при необходимости
+  `%PROGRAMDATA%\win-package-hub\logs\helper.log`), каталог создаётся при необходимости
   (`create_dir_all`), запись в append-режиме с flush после каждой строки,
-  UTC-метка `YYYY-MM-DDTHH:MM:SSZ [wingui-helper] ...`.
+  UTC-метка `YYYY-MM-DDTHH:MM:SSZ [win-package-hub-helper] ...`.
 - Если файл нельзя открыть/создать (например, нет прав, путь — каталог), helper
   пишет предупреждение в stderr и продолжает работать с логированием в stderr
   (не падает).
@@ -442,7 +442,7 @@ wingui-helper --pipe-name <name> --nonce <64 hex chars> --app-version <version>
   accepted/rejected, job accepted/invalid/busy/cancel/finished/stopped, ошибки
   writer/accept, idle/external shutdown.
 
-## WinMD рядом с `wingui-helper.exe`
+## WinMD рядом с `win-package-hub-helper.exe`
 
 `WingetProvider` активирует out-of-proc COM-сервер winget через
 `Microsoft.Management.Deployment.winmd`; без WinMD в каталоге exe активация
@@ -455,16 +455,16 @@ wingui-helper --pipe-name <name> --nonce <64 hex chars> --app-version <version>
 2. копирует закреплённый
    `crates/winget/third_party/microsoft.windowspackagemanager.cominterop.1.29.380/Microsoft.Management.Deployment.winmd`
    в `target/<profile>/Microsoft.Management.Deployment.winmd` (рядом с
-   `wingui-helper.exe`; `PROFILE`/`OUT_DIR` учитывают layout build-dir).
+   `win-package-hub-helper.exe`; `PROFILE`/`OUT_DIR` учитывают layout build-dir).
 
 Проверка после `cargo build -p wingui-helper`:
 
 ```powershell
-Get-Item .\target\debug\wingui-helper.exe, .\target\debug\Microsoft.Management.Deployment.winmd
+Get-Item .\target\debug\win-package-hub-helper.exe, .\target\debug\Microsoft.Management.Deployment.winmd
 ```
 
 **T6.1 (установщик):** положить WinMD рядом с установленным
-`wingui-helper.exe` и рядом с `wingui.exe` (T2.2), а также подписывать оба
+`win-package-hub-helper.exe` и рядом с `win-package-hub.exe` (T2.2), а также подписывать оба
 бинарника. T4.4/T6.1 также должны проверить подпись клиента (Authenticode) в
 helper'е.
 
@@ -478,7 +478,7 @@ helper'е.
 ```
 
 `embed-resource 3` сам находит `rc.exe` из Windows SDK и линкует ресурс только в
-бинарные таргеты (`cargo:rustc-link-arg-bins`), у `[[bin]] wingui-helper` стоит
+бинарные таргеты (`cargo:rustc-link-arg-bins`), у `[[bin]] win-package-hub-helper` стоит
 `test = false`. Manifest: `requestedExecutionLevel level="requireAdministrator"
 uiAccess="false"`, `supportedOS` Win10/11, `dpiAware = true`
 (+ `dpiAwareness = PerMonitorV2, PerMonitor`).
@@ -487,10 +487,10 @@ uiAccess="false"`, `supportedOS` Win10/11, `dpiAware = true`
 
 ```powershell
 cargo build -p wingui-helper
-$exe = (Resolve-Path .\target\debug\wingui-helper.exe).Path
+$exe = (Resolve-Path .\target\debug\win-package-hub-helper.exe).Path
 & 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\mt.exe' `
-  "-inputresource:$exe;#1" "-out:$env:TEMP\wingui-helper.manifest"
-Get-Content "$env:TEMP\wingui-helper.manifest"   # requireAdministrator, dpiAware
+  "-inputresource:$exe;#1" "-out:$env:TEMP\win-package-hub-helper.manifest"
+Get-Content "$env:TEMP\win-package-hub-helper.manifest"   # requireAdministrator, dpiAware
 # или:
 Select-String -Path $exe -Pattern 'requireAdministrator' -Encoding utf8
 ```
@@ -498,7 +498,7 @@ Select-String -Path $exe -Pattern 'requireAdministrator' -Encoding utf8
 ## Ручной запуск elevated helper (manual, требует UAC)
 
 > В T4.1 этот шаг **не выполнялся**; ручной UAC-смоук — T4.4. Запуск
-> `wingui-helper.exe` из обычной консоли завершится ошибкой 740 «требуется
+> `win-package-hub-helper.exe` из обычной консоли завершится ошибкой 740 «требуется
 > повышение прав»; нужен `Start-Process -Verb RunAs` и подтверждение UAC.
 
 ```powershell
@@ -509,18 +509,18 @@ $bytes = [byte[]]::new(32)
 $nonce = -join ($bytes | ForEach-Object { $_.ToString('x2') })
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 
-$exe = (Resolve-Path .\target\debug\wingui-helper.exe).Path
+$exe = (Resolve-Path .\target\debug\win-package-hub-helper.exe).Path
 Start-Process -FilePath $exe `
-  -ArgumentList @('--pipe-name', 'wingui-helper-manual', '--nonce', $nonce,
+  -ArgumentList @('--pipe-name', 'win-package-hub-helper-manual', '--nonce', $nonce,
     '--app-version', '0.1.0', '--client-sid', $sid,
-    '--require-client-name', 'wingui.exe', '--idle-timeout-sec', '120') `
+    '--require-client-name', 'win-package-hub.exe', '--idle-timeout-sec', '120') `
   -Verb RunAs
 ```
 
 Ожидаемое поведение:
 
 1. Появляется диалог UAC; после подтверждения запускается elevated
-   `wingui-helper.exe` (high IL) и слушает `\\.\pipe\wingui-helper-manual` с
+   `win-package-hub-helper.exe` (high IL) и слушает `\\.\pipe\win-package-hub-helper-manual` с
    DACL для `$sid` + SYSTEM + Administrators.
 2. Без клиента helper завершается по idle-таймауту (120 с в примере).
 3. Клиентский CLI для ручного подключения к pipe в репозитории не входит
@@ -582,7 +582,7 @@ cargo build -p wingui-helper
   провайдера; disconnect с активной job'ой → отмена и выход `ClientLost`;
   Shutdown с активной job'ой → `cancelled` клиенту и выход `Shutdown`; Ping'и
   удерживают долгую job'у живой дольше idle-таймаута; проверка имени образа
-  клиента (свой exe — ok, `wingui.exe` — `client_rejected`); чужой `client_sid`
+  клиента (свой exe — ok, `win-package-hub.exe` — `client_rejected`); чужой `client_sid`
   → `ERROR_ACCESS_DENIED` или `client_rejected`; fallback `client_sid = None`;
   файловый лог и fallback при недоступном пути.
 
@@ -620,8 +620,8 @@ cargo build -p wingui-helper
   `app_version`; политика обновления helper'а (остановка при пустой очереди) —
   T4.2/T6.1;
 - **T6.1 (установщик):** положить `Microsoft.Management.Deployment.winmd` рядом
-  с `wingui-helper.exe` и `wingui.exe`, подписать оба бинарника, установить в
-  `%ProgramFiles%\wingui\`;
+  с `win-package-hub-helper.exe` и `win-package-hub.exe`, подписать оба бинарника, установить в
+  `%ProgramFiles%\win-package-hub\`;
 - **Несколько экземпляров helper'а**: имя pipe задаёт запускающая сторона;
   helper использует `FILE_FLAG_FIRST_PIPE_INSTANCE` и упадёт с ошибкой bind при
   коллизии имени (ожидаемо; T4.2 генерирует уникальное имя);

@@ -1,4 +1,4 @@
-//! Domain contract of `wingui`: provider-independent models, validated requests,
+//! Domain contract of `win-package-hub`: provider-independent models, validated requests,
 //! typed errors, operation context and the [`PackageProvider`] trait.
 //!
 //! This crate performs no IO, knows nothing about Tauri, COM or Windows APIs, and is

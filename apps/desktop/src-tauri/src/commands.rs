@@ -570,7 +570,7 @@ pub async fn export_diagnostics_with_dialog(
     let chosen = tauri::async_runtime::spawn_blocking(|| {
         rfd::FileDialog::new()
             .add_filter("Текст", &["txt"])
-            .set_file_name("wingui-diagnostics.txt")
+            .set_file_name("win-package-hub-diagnostics.txt")
             .save_file()
     })
     .await
@@ -762,7 +762,9 @@ mod tests {
         svc.start().await.unwrap();
         std::fs::create_dir_all(dir.path().join("logs")).unwrap();
         std::fs::write(
-            dir.path().join("logs").join("wingui.log.2026-12-31"),
+            dir.path()
+                .join("logs")
+                .join("win-package-hub.log.2026-12-31"),
             "info provider status changed\npassword=hunter2 token=abc\n",
         )
         .unwrap();
@@ -800,14 +802,14 @@ mod tests {
             "{:?}",
             diagnostics.warnings
         );
-        assert!(diagnostics.text.contains("wingui diagnostics"));
+        assert!(diagnostics.text.contains("win-package-hub diagnostics"));
         assert!(diagnostics.text.contains("recent_failures"));
         assert!(diagnostics.text.contains("app_log_tail"));
         assert!(diagnostics.text.contains("installer_failed"));
 
         let out_dir = dir.path().join("export");
         std::fs::create_dir_all(&out_dir).unwrap();
-        let target = out_dir.join("wingui-diagnostics.txt");
+        let target = out_dir.join("win-package-hub-diagnostics.txt");
         let exported = write_diagnostics_file(&target, &diagnostics.text).unwrap();
         assert!(exported.saved);
         assert_eq!(

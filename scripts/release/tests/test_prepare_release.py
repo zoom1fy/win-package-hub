@@ -121,7 +121,7 @@ class ChangelogTests(unittest.TestCase):
             "## [0.1.0] - 2026-12-31\n\n- Initial.\n"
         )
         notes = extract_notes.extract_section(changelog, "0.2.0")
-        self.assertTrue(notes.startswith("## wingui v0.2.0\n"))
+        self.assertTrue(notes.startswith("## win-package-hub v0.2.0\n"))
         self.assertIn("New thing", notes)
         self.assertNotIn("Initial.", notes)
         self.assertEqual(extract_notes.extract_section(changelog, "9.9.9"), "")

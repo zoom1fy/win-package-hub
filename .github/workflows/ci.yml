@@ -129,8 +129,8 @@ jobs:
         shell: pwsh
         run: |
           $files = @(
-            "target/release/wingui.exe",
-            "target/release/wingui-helper.exe",
+            "target/release/win-package-hub.exe",
+            "target/release/win-package-hub-helper.exe",
             "target/release/Microsoft.Management.Deployment.winmd"
           )
           foreach ($file in $files) {

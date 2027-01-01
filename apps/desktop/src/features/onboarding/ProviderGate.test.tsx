@@ -109,7 +109,7 @@ describe("ProviderGate onboarding", () => {
     );
 
     expect(screen.getByRole("heading", { name: "Провайдер не зарегистрирован" })).toBeInTheDocument();
-    expect(screen.getByText(/WINGUI_FAKE_PROVIDER/)).toBeInTheDocument();
+    expect(screen.getByText(/WPH_FAKE_PROVIDER/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Повторить проверку" })).not.toBeInTheDocument();
   });
 
@@ -153,7 +153,7 @@ describe("ProviderGate onboarding", () => {
             status: {
               state: "unavailable",
               reason: "winmd_missing",
-              details: "0x80073D54: Microsoft.Management.Deployment.winmd was not found next to wingui.exe",
+              details: "0x80073D54: Microsoft.Management.Deployment.winmd was not found next to win-package-hub.exe",
             },
           }),
         ],
@@ -169,7 +169,7 @@ describe("ProviderGate onboarding", () => {
     expect(screen.getByRole("heading", { name: "Провайдер недоступен" })).toBeInTheDocument();
     expect(screen.getByText("winmd_missing")).toBeInTheDocument();
     expect(screen.getByText("Не найден компонент Windows.Management.Deployment (winmd).")).toBeInTheDocument();
-    expect(screen.getByText(/Файл Microsoft\.Management\.Deployment\.winmd должен лежать рядом с wingui\.exe/)).toBeInTheDocument();
+    expect(screen.getByText(/Файл Microsoft\.Management\.Deployment\.winmd должен лежать рядом с win-package-hub\.exe/)).toBeInTheDocument();
     const details = screen.getByText(/0x80073D54/);
     expect(details).toHaveClass("provider-facts__details");
     expect(screen.getByRole("button", { name: "Повторить проверку" })).toBeInTheDocument();

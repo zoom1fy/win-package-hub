@@ -1735,7 +1735,7 @@ pub struct DiagnosticsDto {
     pub os: String,
     /// Active provider mode (`winget`, `fake`, `no-providers`).
     pub runtime_mode: String,
-    /// Data directory (`WINGUI_DATA_DIR` or `%LOCALAPPDATA%\com.wingui.desktop`).
+    /// Data directory (`WPH_DATA_DIR` or `%LOCALAPPDATA%\com.winpackagehub.desktop`).
     pub data_dir: String,
     /// Application log directory (`<data_dir>/logs`).
     pub log_dir: String,

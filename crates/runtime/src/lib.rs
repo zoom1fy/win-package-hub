@@ -1,4 +1,4 @@
-//! Runtime of `wingui`: provider-agnostic orchestration between the domain contract
+//! Runtime of `win-package-hub`: provider-agnostic orchestration between the domain contract
 //! ([`wingui_core`]) and the desktop shell (Tauri or tests).
 //!
 //! This crate knows nothing about Tauri, React, COM or winget. It provides:
@@ -14,7 +14,7 @@
 //! * [`SettingsStore`] — versioned `settings.json` with validation and atomic replacement;
 //! * [`HistoryStore`] — SQLite job history (`rusqlite` bundled, WAL, `user_version`);
 //! * [`LogStore`] — per-job log files with UTF-8-safe tail reads;
-//! * [`ElevationBroker`] — launches/connects/handshakes the elevated `wingui-helper.exe`,
+//! * [`ElevationBroker`] — launches/connects/handshakes the elevated `win-package-hub-helper.exe`,
 //!   proxies progress, logs, heartbeats and cancellation, and exposes [`HelperState`];
 //! * [`AppService`] — the facade used by the Tauri layer and integration tests.
 //!

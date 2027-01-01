@@ -21,7 +21,7 @@ pub const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(5);
 /// Panics if the OS cannot create a temporary directory (test-only helper).
 pub fn tempdir() -> tempfile::TempDir {
     tempfile::Builder::new()
-        .prefix("wingui-test-")
+        .prefix("win-package-hub-test-")
         .tempdir()
         .expect("failed to create temporary test directory")
 }

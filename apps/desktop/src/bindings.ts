@@ -302,7 +302,7 @@ export type DiagnosticsDto = {
 	os: string,
 	/**  Active provider mode (`winget`, `fake`, `no-providers`). */
 	runtime_mode: string,
-	/**  Data directory (`WINGUI_DATA_DIR` or `%LOCALAPPDATA%\com.wingui.desktop`). */
+	/**  Data directory (`WPH_DATA_DIR` or `%LOCALAPPDATA%\com.winpackagehub.desktop`). */
 	data_dir: string,
 	/**  Application log directory (`<data_dir>/logs`). */
 	log_dir: string,

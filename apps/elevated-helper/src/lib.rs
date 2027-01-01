@@ -1,4 +1,4 @@
-//! Library part of `wingui-helper.exe` (T4.1).
+//! Library part of `win-package-hub-helper.exe` (T4.1).
 //!
 //! The elevated helper (architecture §7) is a named pipe server that performs
 //! `Install`/`Uninstall`/`Upgrade` mutations through a
@@ -18,7 +18,7 @@
 //!   client's user SID with the expected SID. A mismatch is rejected with
 //!   `Error { code: "client_rejected" }` and the connection is closed.
 //! * The client process id and image path are resolved for logging; the
-//!   image file name must equal `--require-client-name` (default `wingui.exe`)
+//!   image file name must equal `--require-client-name` (default `win-package-hub.exe`)
 //!   unless `--no-client-name-check` is passed. Authenticode signature
 //!   verification of the client is not implemented (T4.4/T6.1).
 //! * The handshake (`Hello` → `HelloAck`) validates protocol version, nonce
@@ -123,10 +123,10 @@ pub const PROGRESS_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 pub const WRITER_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Default client image file name enforced by `--require-client-name`.
-pub const DEFAULT_CLIENT_NAME: &str = "wingui.exe";
+pub const DEFAULT_CLIENT_NAME: &str = "win-package-hub.exe";
 
 /// Command-line usage printed by `--help` and on configuration errors.
-pub const USAGE: &str = "usage: wingui-helper --pipe-name <name> --nonce <64 hex chars> \
+pub const USAGE: &str = "usage: win-package-hub-helper --pipe-name <name> --nonce <64 hex chars> \
                          --app-version <version> [--client-sid <SID>] [--log-file <path>] \
                          [--require-client-name <exe> | --no-client-name-check] \
                          [--idle-timeout-sec <seconds>]";
@@ -151,7 +151,7 @@ pub const CODE_INTERNAL_ERROR: &str = "internal_error";
 /// Configuration of one helper run, produced by [`parse_args`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelperConfig {
-    /// Pipe name, short (`wingui-helper`) or full (`\\.\pipe\wingui-helper`).
+    /// Pipe name, short (`win-package-hub-helper`) or full (`\\.\pipe\win-package-hub-helper`).
     pub pipe_name: String,
     /// Expected handshake nonce (64 hex characters, 256 bits of entropy).
     pub nonce: String,
@@ -166,12 +166,12 @@ pub struct HelperConfig {
     /// production callers pass `--client-sid`.
     pub client_sid: Option<String>,
     /// Log file path. `None` logs to stderr only (used by tests); `parse_args`
-    /// defaults to `%PROGRAMDATA%\wingui\logs\helper.log`. If the file cannot
+    /// defaults to `%PROGRAMDATA%\win-package-hub\logs\helper.log`. If the file cannot
     /// be opened, the helper logs to stderr instead of failing.
     pub log_file: Option<PathBuf>,
     /// Required file name of the client executable (compared
     /// case-insensitively). `None` disables the check
-    /// (`--no-client-name-check`); the CLI default is `wingui.exe`.
+    /// (`--no-client-name-check`); the CLI default is `win-package-hub.exe`.
     pub require_client_name: Option<String>,
 }
 
@@ -201,13 +201,13 @@ pub enum ConfigError {
     InvalidValue { arg: &'static str, reason: String },
 }
 
-/// Default helper log file: `%PROGRAMDATA%\wingui\logs\helper.log`.
+/// Default helper log file: `%PROGRAMDATA%\win-package-hub\logs\helper.log`.
 pub fn default_log_file_path() -> PathBuf {
     let base = std::env::var_os("ProgramData")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
-    base.join("wingui").join("logs").join("helper.log")
+    base.join("win-package-hub").join("logs").join("helper.log")
 }
 
 /// Parses helper command-line arguments (without `argv[0]`).
@@ -432,7 +432,7 @@ impl Logger {
                 Ok(file) => Some(file),
                 Err(err) => {
                     eprintln!(
-                        "[wingui-helper] warning: cannot open log file {}: {err}; logging to stderr",
+                        "[win-package-hub-helper] warning: cannot open log file {}: {err}; logging to stderr",
                         path.display()
                     );
                     None
@@ -448,7 +448,7 @@ impl Logger {
 
     fn log(&self, message: &str) {
         let line = format!(
-            "{} [wingui-helper] {message}",
+            "{} [win-package-hub-helper] {message}",
             chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ")
         );
         let mut guard = match self.inner.file.lock() {
@@ -458,7 +458,9 @@ impl Logger {
         match guard.as_mut() {
             Some(file) => {
                 if let Err(err) = writeln!(file, "{line}").and_then(|()| file.flush()) {
-                    eprintln!("[wingui-helper] warning: failed to write log file: {err}; {line}");
+                    eprintln!(
+                        "[win-package-hub-helper] warning: failed to write log file: {err}; {line}"
+                    );
                 }
             }
             None => eprintln!("{line}"),
@@ -480,7 +482,7 @@ fn open_log_file(path: &Path) -> io::Result<File> {
 // ---------------------------------------------------------------------------
 
 fn log_eprintln(message: &str) {
-    eprintln!("[wingui-helper] {message}");
+    eprintln!("[win-package-hub-helper] {message}");
 }
 
 fn message_kind(msg: &ClientMsg) -> &'static str {
@@ -521,7 +523,7 @@ async fn try_send(conn: &mut PipeConnection, msg: &ServerMsg) -> bool {
 ///   timeout, `Shutdown` or external shutdown is cancelled first.
 ///
 /// Logs go to the configured log file (default
-/// `%PROGRAMDATA%\wingui\logs\helper.log`) or to stderr when no file is
+/// `%PROGRAMDATA%\win-package-hub\logs\helper.log`) or to stderr when no file is
 /// configured or the file cannot be opened.
 pub async fn run_server<F>(
     config: HelperConfig,
@@ -1364,7 +1366,7 @@ mod tests {
     fn parse_args_minimal_uses_defaults() {
         let config = parse_args(args(&[
             "--pipe-name",
-            "wingui-helper",
+            "win-package-hub-helper",
             "--nonce",
             &nonce(),
             "--app-version",
@@ -1374,7 +1376,7 @@ mod tests {
         assert_eq!(
             config,
             HelperConfig {
-                pipe_name: "wingui-helper".to_owned(),
+                pipe_name: "win-package-hub-helper".to_owned(),
                 nonce: nonce(),
                 app_version: "0.1.0".to_owned(),
                 idle_timeout: Duration::from_secs(DEFAULT_IDLE_TIMEOUT_SECS),
@@ -1384,18 +1386,21 @@ mod tests {
             }
         );
         assert_eq!(config.idle_timeout, Duration::from_secs(600));
-        assert_eq!(config.require_client_name.as_deref(), Some("wingui.exe"));
+        assert_eq!(
+            config.require_client_name.as_deref(),
+            Some("win-package-hub.exe")
+        );
         assert!(config
             .log_file
             .as_ref()
             .unwrap()
-            .ends_with(Path::new("wingui").join("logs").join("helper.log")));
+            .ends_with(Path::new("win-package-hub").join("logs").join("helper.log")));
     }
 
     #[test]
     fn parse_args_full_and_equals_forms() {
         let config = parse_args(args(&[
-            r"--pipe-name=\\.\pipe\wingui-test",
+            r"--pipe-name=\\.\pipe\win-package-hub-test",
             "--nonce",
             &nonce(),
             "--app-version=1.2.3",
@@ -1403,7 +1408,7 @@ mod tests {
             "30",
         ]))
         .unwrap();
-        assert_eq!(config.pipe_name, r"\\.\pipe\wingui-test");
+        assert_eq!(config.pipe_name, r"\\.\pipe\win-package-hub-test");
         assert_eq!(config.app_version, "1.2.3");
         assert_eq!(config.idle_timeout, Duration::from_secs(30));
 
@@ -1419,7 +1424,10 @@ mod tests {
         .unwrap();
         assert_eq!(config.idle_timeout, Duration::from_secs(1));
         assert_eq!(config.client_sid, None);
-        assert_eq!(config.require_client_name.as_deref(), Some("wingui.exe"));
+        assert_eq!(
+            config.require_client_name.as_deref(),
+            Some("win-package-hub.exe")
+        );
     }
 
     #[test]
@@ -1435,12 +1443,15 @@ mod tests {
             "s-1-5-18",
             "--log-file",
             r"C:\temp\helper.log",
-            "--require-client-name=my-wingui.exe",
+            "--require-client-name=my-win-package-hub.exe",
         ]))
         .unwrap();
         assert_eq!(config.client_sid.as_deref(), Some("S-1-5-18"));
         assert_eq!(config.log_file, Some(PathBuf::from(r"C:\temp\helper.log")));
-        assert_eq!(config.require_client_name.as_deref(), Some("my-wingui.exe"));
+        assert_eq!(
+            config.require_client_name.as_deref(),
+            Some("my-win-package-hub.exe")
+        );
 
         let config = parse_args(args(&[
             "--pipe-name",
@@ -1489,7 +1500,7 @@ mod tests {
             "--app-version",
             "0.1.0",
             "--require-client-name",
-            "wingui.exe",
+            "win-package-hub.exe",
             "--no-client-name-check",
         ]));
         assert_eq!(
@@ -1532,7 +1543,12 @@ mod tests {
         ));
 
         // Names with path separators are rejected.
-        for bad_name in [r"dir\wingui.exe", "dir/wingui.exe", "..", "."] {
+        for bad_name in [
+            r"dir\win-package-hub.exe",
+            "dir/win-package-hub.exe",
+            "..",
+            ".",
+        ] {
             let result = parse_args(vec![
                 "--pipe-name".to_owned(),
                 "p".to_owned(),

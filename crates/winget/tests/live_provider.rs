@@ -4,11 +4,11 @@
 //! Ignored by default. Run from the repository root:
 //!
 //! ```powershell
-//! $env:WINGUI_TEST_WINGET = '1'
+//! $env:WPH_TEST_WINGET = '1'
 //! cargo test -p wingui-winget --test live_provider -- --ignored --nocapture
 //! ```
 //!
-//! Without `WINGUI_TEST_WINGET=1` every test skips itself even when `--ignored` is
+//! Without `WPH_TEST_WINGET=1` every test skips itself even when `--ignored` is
 //! passed. The WinMD is copied next to the test executable automatically.
 
 mod common;
@@ -22,10 +22,10 @@ use wingui_core::{
 use wingui_winget::{WingetClient, WingetProvider};
 
 fn live_enabled() -> bool {
-    match std::env::var("WINGUI_TEST_WINGET") {
+    match std::env::var("WPH_TEST_WINGET") {
         Ok(value) if value == "1" => true,
         _ => {
-            eprintln!("skipping live winget provider test: set WINGUI_TEST_WINGET=1 to run it");
+            eprintln!("skipping live winget provider test: set WPH_TEST_WINGET=1 to run it");
             false
         }
     }
@@ -44,7 +44,7 @@ fn winget_id() -> ProviderId {
 }
 
 #[tokio::test]
-#[ignore = "requires installed winget and WINGUI_TEST_WINGET=1; copies WinMD next to the test executable"]
+#[ignore = "requires installed winget and WPH_TEST_WINGET=1; copies WinMD next to the test executable"]
 async fn live_status_reports_ready_with_version() {
     let Some(provider) = setup() else {
         return;
@@ -98,7 +98,7 @@ async fn live_status_reports_ready_with_version() {
 }
 
 #[tokio::test]
-#[ignore = "requires installed winget and WINGUI_TEST_WINGET=1; copies WinMD next to the test executable"]
+#[ignore = "requires installed winget and WPH_TEST_WINGET=1; copies WinMD next to the test executable"]
 async fn live_list_sources_maps_sources() {
     let Some(provider) = setup() else {
         return;
@@ -124,7 +124,7 @@ async fn live_list_sources_maps_sources() {
 }
 
 #[tokio::test]
-#[ignore = "requires installed winget and WINGUI_TEST_WINGET=1; copies WinMD next to the test executable"]
+#[ignore = "requires installed winget and WPH_TEST_WINGET=1; copies WinMD next to the test executable"]
 async fn live_sources_trait_lists_at_least_three_sources() {
     let Some(provider) = setup() else {
         return;
@@ -175,7 +175,7 @@ async fn live_sources_trait_lists_at_least_three_sources() {
 }
 
 #[tokio::test]
-#[ignore = "requires installed winget and WINGUI_TEST_WINGET=1; copies WinMD next to the test executable"]
+#[ignore = "requires installed winget and WPH_TEST_WINGET=1; copies WinMD next to the test executable"]
 async fn live_search_git_returns_hits_and_truncated() {
     let Some(provider) = setup() else {
         return;
@@ -209,7 +209,7 @@ async fn live_search_git_returns_hits_and_truncated() {
 }
 
 #[tokio::test]
-#[ignore = "requires installed winget and WINGUI_TEST_WINGET=1; copies WinMD next to the test executable"]
+#[ignore = "requires installed winget and WPH_TEST_WINGET=1; copies WinMD next to the test executable"]
 async fn live_search_exact_id_and_source_filter() {
     let Some(provider) = setup() else {
         return;
@@ -298,7 +298,7 @@ async fn live_search_exact_id_and_source_filter() {
 }
 
 #[tokio::test]
-#[ignore = "requires installed winget and WINGUI_TEST_WINGET=1; copies WinMD next to the test executable"]
+#[ignore = "requires installed winget and WPH_TEST_WINGET=1; copies WinMD next to the test executable"]
 async fn live_details_git_git() {
     let Some(provider) = setup() else {
         return;
@@ -366,7 +366,7 @@ async fn live_details_git_git() {
     assert!(!composite.versions.is_empty());
 
     // Unknown package id → NotFound.
-    let missing = PackageRef::new(winget_id(), "Wingui.DoesNotExist").with_source("winget");
+    let missing = PackageRef::new(winget_id(), "WinPackageHub.DoesNotExist").with_source("winget");
     let error = provider.details(&missing).await.unwrap_err();
     println!("details of missing package: {error:?}");
     assert!(matches!(error, ProviderError::NotFound { .. }));
@@ -379,7 +379,7 @@ async fn live_details_git_git() {
 }
 
 #[tokio::test]
-#[ignore = "requires installed winget and WINGUI_TEST_WINGET=1; copies WinMD next to the test executable"]
+#[ignore = "requires installed winget and WPH_TEST_WINGET=1; copies WinMD next to the test executable"]
 async fn live_installed_returns_non_empty_list() {
     let Some(provider) = setup() else {
         return;
@@ -422,7 +422,7 @@ async fn live_installed_returns_non_empty_list() {
 }
 
 #[tokio::test]
-#[ignore = "requires installed winget and WINGUI_TEST_WINGET=1; copies WinMD next to the test executable"]
+#[ignore = "requires installed winget and WPH_TEST_WINGET=1; copies WinMD next to the test executable"]
 async fn live_upgrades_returns_list() {
     let Some(provider) = setup() else {
         return;

@@ -1,14 +1,16 @@
-# wingui
+# win-package-hub
 
 Визуальная оболочка для **winget** на Windows: Tauri 2 + React/TypeScript + Rust.  
 Ядро не зависит от UI и пакетного менеджера: winget скрыт за трейтом `PackageProvider`, что оставляет место для других провайдеров (scoop, choco) в будущем.
+
+> Внутренние имена Rust-крейтов и библиотек исторически остаются `wingui-*` (`wingui-core`, `wingui-runtime`, `wingui-winget`, `wingui-helper-proto`, `wingui-platform-win`, `wingui-testkit`, `wingui-desktop`, `wingui-helper`); пользовательские бинарники, данные, логи и релизные артефакты называются `win-package-hub*`.
 
 ## Возможности (0.1.0)
 
 - **Поиск и детали** пакетов через COM API winget (без парсинга локализованного CLI), фильтр по источнику (`winget`, `msstore`, все).
 - **Установленные** пакеты (включая локальные ARP/MSIX-записи), **обновления** (точечные и батч «Обновить всё»).
 - **Установка / удаление / обновление** с прогрессом, отменой, логом задачи, историей и тостами.
-- **Повышение прав**: machine-scope операции идут через отдельный `wingui-helper.exe` с UAC, проверкой SID клиента и баннером восстановления при потере связи.
+- **Повышение прав**: machine-scope операции идут через отдельный `win-package-hub-helper.exe` с UAC, проверкой SID клиента и баннером восстановления при потере связи.
 - **Трей**, сворачивание по закрытию, single-instance, подтверждение выхода при активных задачах, уведомления Windows о завершении операций.
 - **Диагностика**: файловые логи, экспорт диагностики, retention истории и логов, отчёт об ошибках фронтенда.
 
@@ -18,7 +20,7 @@
 
 - Windows 10 22H2 / Windows 11 x64 с **App Installer (winget)** и WebView2 Runtime.
 - Для сборки: Rust (stable, MSVC), Node.js 22+, npm, Visual Studio Build Tools (C++).
-- WinMD `Microsoft.Management.Deployment.winmd` уже лежит в `crates/winget/third_party/` и копируется рядом с `wingui.exe`/`wingui-helper.exe` скриптами сборки.
+- WinMD `Microsoft.Management.Deployment.winmd` уже лежит в `crates/winget/third_party/` и копируется рядом с `win-package-hub.exe`/`win-package-hub-helper.exe` скриптами сборки.
 
 ## Быстрый старт
 
@@ -26,17 +28,21 @@
 cd apps\desktop
 npm install
 npm run build
-npm run tauri -- build --debug --no-bundle   # → target\debug\wingui.exe (+ WinMD рядом)
-cargo build -p wingui-helper                  # → target\debug\wingui-helper.exe (нужен для machine-scope)
-.\..\..\target\debug\wingui.exe               # реальный winget по умолчанию
+npm run tauri -- build --debug --no-bundle   # → target\debug\win-package-hub.exe (+ WinMD рядом)
+cargo build -p wingui-helper                  # → target\debug\win-package-hub-helper.exe (нужен для machine-scope)
+.\..\..\target\debug\win-package-hub.exe      # реальный winget по умолчанию
 ```
 
 Демо-режим без реального winget:
 
 ```powershell
-$env:WINGUI_FAKE_PROVIDER = "1"
-.\..\..\target\debug\wingui.exe
+$env:WPH_FAKE_PROVIDER = "1"
+.\..\..\target\debug\win-package-hub.exe
 ```
+
+Переменные окружения: `WPH_FAKE_PROVIDER` (демо-провайдер), `WPH_DATA_DIR` (каталог данных,
+по умолчанию `%LOCALAPPDATA%\com.winpackagehub.desktop`), `WPH_LOG` (фильтр tracing),
+`WPH_HELPER_PATH` (явный путь к `win-package-hub-helper.exe`).
 
 Dev-режим с Vite: `npm run tauri dev` (Vite слушает `127.0.0.1:1420`).
 
@@ -57,7 +63,7 @@ python -m unittest discover -s scripts/release/tests -v
 Gated live-тесты против реального winget (по умолчанию `ignored`, требуют установленный winget и меняют машину только в тестах мутаций с обязательной очисткой):
 
 ```powershell
-$env:WINGUI_TEST_WINGET = "1"
+$env:WPH_TEST_WINGET = "1"
 cargo test -p wingui-winget --test live_provider -- --ignored --nocapture
 cargo test -p wingui-runtime --test winget_live -- --ignored --nocapture
 cargo test -p wingui-winget --test live_mutations -- --ignored --nocapture   # ставит и удаляет BurntSushi.ripgrep.MSVC
@@ -75,12 +81,15 @@ crates/
   testkit/       FakeProvider и тестовые утилиты
 apps/
   desktop/       Tauri 2 backend + React/TypeScript UI
-  elevated-helper/ wingui-helper.exe (requireAdministrator)
+  elevated-helper/ win-package-hub-helper.exe (requireAdministrator)
   winget-poc/    CLI для отладки COM-доступа
 scripts/release/ Python-скрипты подготовки релиза и извлечения release notes
 .github/workflows/ CI, Release Prepare, Release Tag, Release
 docs/            архитектура, план, IPC, отчёты smoke/PoC, скриншоты
 ```
+
+Имена каталогов/крейтов `wingui-*` — внутренние; бинарники приложения и helper'а, каталог
+данных, логи и релизные архивы используют имя `win-package-hub`.
 
 ## Релизы
 

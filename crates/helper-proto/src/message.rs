@@ -66,7 +66,7 @@ pub struct ClientHello {
     pub nonce: String,
 }
 
-/// Messages sent by the client (`wingui.exe` / runtime) to the helper.
+/// Messages sent by the client (`win-package-hub.exe` / runtime) to the helper.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMsg {

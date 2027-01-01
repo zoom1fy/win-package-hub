@@ -273,10 +273,10 @@ mod tests {
         args.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    /// Parses `wingui-helper.exe <quoted args>` with the real Win32
+    /// Parses `win-package-hub-helper.exe <quoted args>` with the real Win32
     /// `CommandLineToArgvW` and returns the argument list (without argv[0]).
     fn parse_with_windows(args: &[String]) -> Vec<String> {
-        let command_line = format!("wingui-helper.exe {}", quote_args(args));
+        let command_line = format!("win-package-hub-helper.exe {}", quote_args(args));
         let wide: Vec<u16> = command_line
             .encode_utf16()
             .chain(std::iter::once(0))
@@ -300,7 +300,7 @@ mod tests {
         unsafe {
             LocalFree(Some(HLOCAL(argv.cast())));
         }
-        assert_eq!(parsed[0], "wingui-helper.exe");
+        assert_eq!(parsed[0], "win-package-hub-helper.exe");
         parsed[1..].to_vec()
     }
 
@@ -336,12 +336,12 @@ mod tests {
             vec![r#"\\"#],
             vec![r#"a\\\"b"#],
             vec![r#"trailing\\\\"#],
-            vec![r#"C:\Program Files\wingui\wingui-helper.exe"#],
+            vec![r#"C:\Program Files\win-package-hub\win-package-hub-helper.exe"#],
             vec![r#"C:\dir with space\"#],
             vec![r#"\\server\share\file name"#],
             vec![
                 "--pipe-name",
-                "wingui-helper",
+                "win-package-hub-helper",
                 "--nonce",
                 "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
                 "--app-version",
@@ -393,8 +393,11 @@ mod tests {
         let err = launch_elevated(Path::new("bad\0path.exe"), &[]).unwrap_err();
         assert!(matches!(err, LaunchError::InvalidInput(_)));
 
-        let err =
-            launch_elevated(Path::new("wingui-helper.exe"), &["bad\0arg".to_owned()]).unwrap_err();
+        let err = launch_elevated(
+            Path::new("win-package-hub-helper.exe"),
+            &["bad\0arg".to_owned()],
+        )
+        .unwrap_err();
         assert!(matches!(err, LaunchError::InvalidInput(_)));
     }
 }

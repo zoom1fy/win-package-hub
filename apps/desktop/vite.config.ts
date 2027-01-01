@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-// Vite + Vitest configuration for the wingui desktop frontend.
+// Vite + Vitest configuration for the win-package-hub desktop frontend.
 // `tauri.conf.json` expects the dev server on http://localhost:1420 and the
 // production bundle in `apps/desktop/dist`.
 export default defineConfig({

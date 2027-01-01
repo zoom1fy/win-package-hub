@@ -5,13 +5,13 @@
 //!
 //! # Environment variables
 //!
-//! * `WINGUI_FAKE_PROVIDER` — when set to `1`, `true`, `on` or `yes` (case-insensitive,
+//! * `WPH_FAKE_PROVIDER` — when set to `1`, `true`, `on` or `yes` (case-insensitive,
 //!   surrounding whitespace ignored), the fake provider ([`FakeProvider::demo`] with artificial
 //!   delays) is registered for development/demo runs. Any other value (unset, `0`, `false`,
 //!   `off`, `no`, ...) selects the real [`WingetProvider`], which is the default.
-//! * `WINGUI_DATA_DIR` — overrides the data directory (`%LOCALAPPDATA%\com.wingui.desktop`
+//! * `WPH_DATA_DIR` — overrides the data directory (`%LOCALAPPDATA%\com.winpackagehub.desktop`
 //!   by default); relative values are resolved against the process working directory.
-//! * `WINGUI_LOG` — tracing filter (for example `info`, `debug`, `wingui_desktop_lib=trace`);
+//! * `WPH_LOG` — tracing filter (for example `info`, `debug`, `wingui_desktop_lib=trace`);
 //!   falls back to `RUST_LOG`, then to `info`.
 
 use std::ffi::OsStr;
@@ -38,13 +38,13 @@ use crate::notifications::spawn_notification_task;
 use crate::state::DesktopState;
 use crate::SpectaBuilder;
 
-/// Tracing filter used when neither `WINGUI_LOG` nor `RUST_LOG` is set.
+/// Tracing filter used when neither `WPH_LOG` nor `RUST_LOG` is set.
 pub const DEFAULT_LOG_FILTER: &str = "info";
 /// Bundle identifier matching `tauri.conf.json` (used for the default data directory).
-pub const APP_IDENTIFIER: &str = "com.wingui.desktop";
-/// File name prefix of the daily rolling application log (`wingui.log.YYYY-MM-DD` in UTC).
-pub const APP_LOG_FILE_PREFIX: &str = "wingui.log";
-/// Application log files (`<data_dir>/logs/wingui.log.*`) older than this many days are
+pub const APP_IDENTIFIER: &str = "com.winpackagehub.desktop";
+/// File name prefix of the daily rolling application log (`win-package-hub.log.YYYY-MM-DD` in UTC).
+pub const APP_LOG_FILE_PREFIX: &str = "win-package-hub.log";
+/// Application log files (`<data_dir>/logs/win-package-hub.log.*`) older than this many days are
 /// removed at startup.
 pub const APP_LOG_RETENTION_DAYS: u32 = 14;
 
@@ -70,7 +70,7 @@ pub enum RuntimeMode {
     /// Real [`WingetProvider`] (default; lazy, no winget access until the background health
     /// check started by [`AppService::start`]).
     Winget,
-    /// [`FakeProvider::demo`] with artificial delays (`WINGUI_FAKE_PROVIDER=1`; no winget access).
+    /// [`FakeProvider::demo`] with artificial delays (`WPH_FAKE_PROVIDER=1`; no winget access).
     Fake,
     /// No providers registered (kept for tests of the empty-registry path).
     NoProviders,
@@ -92,11 +92,11 @@ pub fn app_logs_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("logs")
 }
 
-/// Resolves the data directory before a Tauri app exists: `WINGUI_DATA_DIR` when set and
-/// non-blank, otherwise `%LOCALAPPDATA%\com.wingui.desktop` (the same default Tauri's
+/// Resolves the data directory before a Tauri app exists: `WPH_DATA_DIR` when set and
+/// non-blank, otherwise `%LOCALAPPDATA%\com.winpackagehub.desktop` (the same default Tauri's
 /// `app_local_data_dir()` yields on Windows).
 pub fn resolve_bootstrap_data_dir() -> PathBuf {
-    if let Some(value) = std::env::var_os("WINGUI_DATA_DIR") {
+    if let Some(value) = std::env::var_os("WPH_DATA_DIR") {
         if !value.to_string_lossy().trim().is_empty() {
             return PathBuf::from(value);
         }
@@ -118,15 +118,15 @@ pub fn resolve_bootstrap_data_dir() -> PathBuf {
 }
 
 fn tracing_filter() -> EnvFilter {
-    EnvFilter::try_from_env("WINGUI_LOG")
+    EnvFilter::try_from_env("WPH_LOG")
         .or_else(|_| EnvFilter::try_from_default_env())
         .unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_FILTER))
 }
 
-/// Initializes tracing from `WINGUI_LOG` / `RUST_LOG` (default `info`) and installs the
+/// Initializes tracing from `WPH_LOG` / `RUST_LOG` (default `info`) and installs the
 /// panic hook.
 ///
-/// Logs go to `<data_dir>/logs/wingui.log.YYYY-MM-DD` (daily rolling, UTC) through a
+/// Logs go to `<data_dir>/logs/win-package-hub.log.YYYY-MM-DD` (daily rolling, UTC) through a
 /// non-blocking writer. In debug builds a console layer on stdout is kept; in release the
 /// console layer writes to stderr (which is normally detached for the Windows GUI binary).
 /// If the log directory/file cannot be created, the error is written to stderr and tracing
@@ -148,7 +148,7 @@ pub(crate) fn init_tracing_in(log_dir: &Path) {
     let prepared = (|| {
         std::fs::create_dir_all(&log_dir).map_err(|error| {
             eprintln!(
-                "wingui: cannot create log directory {}: {error}; logging to console only",
+                "win-package-hub: cannot create log directory {}: {error}; logging to console only",
                 log_dir.display()
             );
             error
@@ -159,14 +159,14 @@ pub(crate) fn init_tracing_in(log_dir: &Path) {
             .build(&log_dir)
             .map_err(|error| {
                 eprintln!(
-                    "wingui: cannot open log file in {}: {error}; logging to console only",
+                    "win-package-hub: cannot open log file in {}: {error}; logging to console only",
                     log_dir.display()
                 );
                 io::Error::other(error.to_string())
             })?;
         let (non_blocking, guard) = NonBlockingBuilder::default()
             .lossy(false)
-            .thread_name("wingui-log")
+            .thread_name("win-package-hub-log")
             .finish(appender);
         Ok::<_, io::Error>((non_blocking, guard))
     })();
@@ -248,7 +248,7 @@ pub fn flush_app_logs() {
     drop(guard);
 }
 
-/// Prunes application log files (`wingui.log*`) in `logs_dir` whose last modification time
+/// Prunes application log files (`win-package-hub.log*`) in `logs_dir` whose last modification time
 /// is older than `days` days. Returns the number of removed files. Non-log files and
 /// subdirectories are ignored; a missing directory counts as zero files.
 pub fn prune_old_app_logs(logs_dir: &Path, days: u32) -> io::Result<usize> {
@@ -373,7 +373,7 @@ fn record_panic(
     );
 }
 
-/// Resolves the runtime mode from the `WINGUI_FAKE_PROVIDER` value.
+/// Resolves the runtime mode from the `WPH_FAKE_PROVIDER` value.
 ///
 /// The real winget provider is the default. Only an explicit `1`, `true`, `on` or `yes`
 /// (case-insensitive, surrounding whitespace ignored) selects the fake provider; any other
@@ -393,7 +393,7 @@ pub fn resolve_runtime_mode(value: Option<&str>) -> RuntimeMode {
     }
 }
 
-/// Data directory: `WINGUI_DATA_DIR` when set and non-blank, otherwise `default_dir`
+/// Data directory: `WPH_DATA_DIR` when set and non-blank, otherwise `default_dir`
 /// (`app_local_data_dir()` in the Tauri app).
 pub fn resolve_data_dir(env_override: Option<&OsStr>, default_dir: &Path) -> PathBuf {
     match env_override {
@@ -455,9 +455,9 @@ pub fn setup(
     specta.mount_events(app)?;
 
     let default_dir = app.path().app_local_data_dir()?;
-    let env_dir = std::env::var_os("WINGUI_DATA_DIR");
+    let env_dir = std::env::var_os("WPH_DATA_DIR");
     let data_dir = resolve_data_dir(env_dir.as_deref(), &default_dir);
-    let mode = resolve_runtime_mode(std::env::var("WINGUI_FAKE_PROVIDER").ok().as_deref());
+    let mode = resolve_runtime_mode(std::env::var("WPH_FAKE_PROVIDER").ok().as_deref());
 
     // Rotate out old application log files (daily rolling files older than 14 days).
     let log_dir = app_logs_dir(&data_dir);
@@ -485,7 +485,7 @@ pub fn setup(
             RuntimeMode::Fake => "fake",
             RuntimeMode::NoProviders => "none",
         },
-        "wingui runtime initialized"
+        "win-package-hub runtime initialized"
     );
     if let Some(warning) = svc.settings_load_warning() {
         tracing::warn!(%warning, "settings were reset after a load problem");
@@ -625,8 +625,8 @@ mod tests {
             default.to_path_buf()
         );
         assert_eq!(
-            resolve_data_dir(Some(OsStr::new(r"D:\wingui-dev")), default),
-            PathBuf::from(r"D:\wingui-dev")
+            resolve_data_dir(Some(OsStr::new(r"D:\win-package-hub-dev")), default),
+            PathBuf::from(r"D:\win-package-hub-dev")
         );
         let os: OsString = OsString::from(r"E:\custom dir");
         assert_eq!(
@@ -667,8 +667,8 @@ mod tests {
         let dir = wingui_testkit::tempdir();
         let logs = app_logs_dir(dir.path());
         std::fs::create_dir_all(logs.join("jobs")).unwrap();
-        let old = logs.join("wingui.log.2026-01-01");
-        let fresh = logs.join("wingui.log.2026-12-30");
+        let old = logs.join("win-package-hub.log.2026-01-01");
+        let fresh = logs.join("win-package-hub.log.2026-12-30");
         let other = logs.join("notes.txt");
         std::fs::write(&old, "old").unwrap();
         std::fs::write(&fresh, "fresh").unwrap();

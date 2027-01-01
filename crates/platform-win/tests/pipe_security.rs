@@ -18,7 +18,7 @@ use wingui_platform_win::security::{current_user_sid_string, process_image_path,
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn unique_pipe_name(tag: &str) -> String {
-    format!("wingui-sec-{tag}-{}", Uuid::new_v4().simple())
+    format!("win-package-hub-sec-{tag}-{}", Uuid::new_v4().simple())
 }
 
 #[tokio::test]

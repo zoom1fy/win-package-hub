@@ -173,7 +173,7 @@ impl JobState {
 pub enum ExecutionLane {
     /// Executed by the runtime through the regular provider instance.
     Local,
-    /// Routed through the elevated helper (`wingui-helper.exe`).
+    /// Routed through the elevated helper (`win-package-hub-helper.exe`).
     Elevated,
 }
 
