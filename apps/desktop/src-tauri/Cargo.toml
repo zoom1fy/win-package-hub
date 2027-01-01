@@ -48,4 +48,4 @@ chrono.workspace = true
 rfd = { version = "0.15", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-windows-version = "0.1"
+windows-version = "0.101"
