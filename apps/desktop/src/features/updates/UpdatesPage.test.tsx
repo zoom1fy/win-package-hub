@@ -97,18 +97,35 @@ describe("UpdatesPage on real winget-style data", () => {
     // Raw values stay available in the tooltip.
     expect(ghostRow.getByTitle("Unknown → 1.6.10.08")).toBeInTheDocument();
     expect(ghostRow.getByText("1.6.10.08")).toBeInTheDocument();
-    expect(ghostRow.getByText("Неизвестно")).toBeInTheDocument();
+    // Unknown scope is not rendered as a badge at all.
+    expect(ghostRow.queryByText("Неизвестно")).not.toBeInTheDocument();
 
     const intellijRow = within(
       screen.getByText("IntelliJ IDEA Community Edition").closest("li") as HTMLElement,
     );
     expect(intellijRow.getByText("< 2025.2.2")).toBeInTheDocument();
     expect(intellijRow.getByText("2025.3")).toBeInTheDocument();
+    expect(intellijRow.getByText("Для всех")).toBeInTheDocument();
+
+    const githubRow = within(screen.getByText("GitHub CLI").closest("li") as HTMLElement);
+    expect(githubRow.getByText("Для пользователя")).toBeInTheDocument();
 
     expect(screen.getAllByRole("checkbox")).toHaveLength(3);
     for (const checkbox of screen.getAllByRole("checkbox")) {
       expect(checkbox).toBeChecked();
     }
+  });
+
+  it("hides the scope cell when every upgrade has unknown scope", async () => {
+    vi.spyOn(api, "listUpgrades").mockResolvedValue([ghostTrap]);
+
+    renderWithProviders(<UpdatesPage />);
+
+    expect(await screen.findByText("Доступно обновлений: 1")).toBeInTheDocument();
+    expect(screen.queryByText("Неизвестно")).not.toBeInTheDocument();
+    expect(screen.queryByText("Для всех")).not.toBeInTheDocument();
+    expect(screen.queryByText("Для пользователя")).not.toBeInTheDocument();
+    expect(document.querySelector(".update-list")).toHaveClass("update-list--no-scope");
   });
 
   it("submits upgrade_all with the selected target refs", async () => {

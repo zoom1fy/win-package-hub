@@ -26,25 +26,26 @@ import {
 import { selectPrimaryProvider, useSessionStore } from "../../stores/session";
 import { BatchCard } from "../activity/BatchCard";
 
+function scopeLabel(t: ReturnType<typeof useT>, scope: UpgradeCandidateDto["scope"]): string | null {
+  return scope === "user" ? t("scope.user") : scope === "machine" ? t("scope.machine") : null;
+}
+
 function UpdateRow({
   item,
   checked,
   onCheckedChange,
   disabled,
+  showScope,
 }: {
   item: UpgradeCandidateDto;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   disabled: boolean;
+  showScope: boolean;
 }) {
   const t = useT();
   const activeJob = useJobsStore((state) => selectActiveJobForPackage(state, item.package));
-  const scopeText =
-    item.scope === "user"
-      ? t("scope.user")
-      : item.scope === "machine"
-        ? t("scope.machine")
-        : t("scope.unknown");
+  const scopeText = scopeLabel(t, item.scope);
   const meta = [item.package.id, item.publisher, item.package.source].filter(Boolean).join(" · ");
   const installedUnknown = isUnknownVersion(item.installed_version);
   const availableUnknown = isUnknownVersion(item.available_version);
@@ -78,9 +79,11 @@ function UpdateRow({
           {availableUnknown ? availableLabel : item.available_version}
         </span>
       </div>
-      <div className="update-row__scope">
-        <Badge tone="neutral">{scopeText}</Badge>
-      </div>
+      {showScope ? (
+        <div className="update-row__scope">
+          {scopeText ? <Badge tone="neutral">{scopeText}</Badge> : null}
+        </div>
+      ) : null}
       <div className="update-row__status">
         {activeJob ? <JobStateBadge state={activeJob.state} /> : null}
       </div>
@@ -161,6 +164,7 @@ export function UpdatesPage() {
 
   const busy = pendingAction != null || refresh.isPending || activeBatch != null;
   const hasUpgrades = upgrades.length > 0;
+  const showScope = upgrades.some((item) => item.scope === "user" || item.scope === "machine");
 
   return (
     <div className="page updates-page">
@@ -259,7 +263,7 @@ export function UpdatesPage() {
                 />
               </div>
             ) : null}
-            <ul className="update-list">
+            <ul className={cx("update-list", !showScope && "update-list--no-scope")}>
               {upgrades.map((item) => {
                 const key = packageKey(item.package);
                 return (
@@ -269,6 +273,7 @@ export function UpdatesPage() {
                     checked={selectedKeys.has(key)}
                     onCheckedChange={(checked) => toggleItem(key, checked)}
                     disabled={busy}
+                    showScope={showScope}
                   />
                 );
               })}

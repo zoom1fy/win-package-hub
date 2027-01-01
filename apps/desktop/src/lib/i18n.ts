@@ -137,7 +137,6 @@ export const ru = {
 
   "scope.user": "Для пользователя",
   "scope.machine": "Для всех",
-  "scope.unknown": "Неизвестно",
 
   "installed.title": "Установленные пакеты",
   "installed.subtitle": "Пакеты, установленные на этом компьютере",

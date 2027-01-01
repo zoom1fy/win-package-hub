@@ -24,7 +24,7 @@ export function UninstallDialog({ pkg, onClose }: UninstallDialogProps) {
       ? t("scope.user")
       : pkg.scope === "machine"
         ? t("scope.machine")
-        : t("scope.unknown");
+        : null;
   const localRecord = isLocalWingetRecord(pkg.package);
   const sourceLabel =
     pkg.package.source ??
@@ -72,12 +72,14 @@ export function UninstallDialog({ pkg, onClose }: UninstallDialogProps) {
           <dt>{t("installed.col.version")}</dt>
           <dd>{formatVersion(pkg.installed_version, t("installed.versionUnknown"))}</dd>
         </div>
-        <div className="modal-facts__row">
-          <dt>{t("installed.col.scope")}</dt>
-          <dd>
-            <Badge tone="neutral">{scopeLabel}</Badge>
-          </dd>
-        </div>
+        {scopeLabel ? (
+          <div className="modal-facts__row">
+            <dt>{t("installed.col.scope")}</dt>
+            <dd>
+              <Badge tone="neutral">{scopeLabel}</Badge>
+            </dd>
+          </div>
+        ) : null}
       </dl>
       <p className="modal__hint">
         {localRecord

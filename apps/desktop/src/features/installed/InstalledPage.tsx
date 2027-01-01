@@ -23,8 +23,8 @@ import { ActiveJobInline } from "../catalog/ActiveJobInline";
 import { UninstallDialog } from "../catalog/UninstallDialog";
 import { useCatalogBadges, type CatalogBadgesResult } from "../catalog/useCatalogBadges";
 
-function scopeLabel(t: ReturnType<typeof useT>, scope: InstalledPackageDto["scope"]): string {
-  return scope === "user" ? t("scope.user") : scope === "machine" ? t("scope.machine") : t("scope.unknown");
+function scopeLabel(t: ReturnType<typeof useT>, scope: InstalledPackageDto["scope"]): string | null {
+  return scope === "user" ? t("scope.user") : scope === "machine" ? t("scope.machine") : null;
 }
 
 interface InstalledRowProps {
@@ -34,6 +34,7 @@ interface InstalledRowProps {
   canUninstall: boolean;
   upgrading: boolean;
   upgradePending: boolean;
+  showScope: boolean;
   onUpgrade: (upgrade: UpgradeCandidateDto) => void;
   onUninstall: (item: InstalledPackageDto) => void;
 }
@@ -45,6 +46,7 @@ function InstalledRow({
   canUninstall,
   upgrading,
   upgradePending,
+  showScope,
   onUpgrade,
   onUninstall,
 }: InstalledRowProps) {
@@ -52,6 +54,7 @@ function InstalledRow({
   const activeJob = useJobsStore((state) => selectActiveJobForPackage(state, item.package));
   const localRecord = isLocalWingetRecord(item.package);
   const unknownVersion = isUnknownVersion(item.installed_version);
+  const scope = scopeLabel(t, item.scope);
   // Local ARP/MSIX entries have no catalog source: there is no upgrade path for them,
   // only uninstall (even if a candidate with the same id somehow showed up).
   const availableUpgrade = localRecord ? null : upgrade;
@@ -95,9 +98,11 @@ function InstalledRow({
         >
           {formatVersion(item.installed_version, t("installed.versionUnknown"))}
         </div>
-        <div className="pkg-row__scope">
-          <Badge tone="neutral">{scopeLabel(t, item.scope)}</Badge>
-        </div>
+        {showScope ? (
+          <div className="pkg-row__scope">
+            {scope ? <Badge tone="neutral">{scope}</Badge> : null}
+          </div>
+        ) : null}
         <div className="pkg-row__actions">
           {availableUpgrade ? (
             <Button
@@ -199,6 +204,9 @@ export function InstalledPage() {
 
   const hasInstalled = allItems.length > 0;
   const filtersActive = filter.trim().length > 0 || onlyUpgradable;
+  // winget's COM read DTOs do not report install scope, so hiding the column avoids
+  // a table full of "Неизвестно"; it returns automatically if a provider reports it.
+  const showScope = allItems.some((item) => item.scope === "user" || item.scope === "machine");
 
   return (
     <div className="page">
@@ -278,11 +286,11 @@ export function InstalledPage() {
             }
           />
         ) : (
-          <ul className="pkg-list">
+          <ul className={cx("pkg-list", !showScope && "pkg-list--no-scope")}>
             <li className="pkg-list__head" aria-hidden="true">
               <span>{t("installed.col.package")}</span>
               <span>{t("installed.col.version")}</span>
-              <span>{t("installed.col.scope")}</span>
+              {showScope ? <span>{t("installed.col.scope")}</span> : null}
               <span />
             </li>
             {items.map((item) => {
@@ -296,6 +304,7 @@ export function InstalledPage() {
                   canUninstall={capabilities?.uninstall ?? false}
                   upgrading={upgradingKey === key}
                   upgradePending={upgradeMutation.isPending}
+                  showScope={showScope}
                   onUpgrade={onUpgrade}
                   onUninstall={setUninstallTarget}
                 />

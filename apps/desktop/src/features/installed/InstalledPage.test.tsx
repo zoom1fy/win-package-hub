@@ -94,7 +94,8 @@ describe("InstalledPage on real winget-style data", () => {
       "title",
       expect.stringContaining("ARP"),
     );
-    expect(arp.getByText("Неизвестно")).toBeInTheDocument();
+    // Scope is unknown from winget's COM read API and must not render as "Неизвестно".
+    expect(arp.queryByText("Неизвестно")).not.toBeInTheDocument();
     expect(arp.queryByText(/The Git Development Community/)).not.toBeInTheDocument();
     // No upgrade candidate for the ARP record → no upgrade button, only uninstall.
     expect(arp.queryByRole("button", { name: /Обновить/ })).not.toBeInTheDocument();
@@ -103,12 +104,26 @@ describe("InstalledPage on real winget-style data", () => {
     // Regular winget records: source in meta, no local badge, upgrade only when candidate exists.
     const gitRow = within(screen.getByText("Git").closest("li") as HTMLElement);
     expect(gitRow.getByText(/winget/)).toBeInTheDocument();
+    expect(gitRow.getByText("Для всех")).toBeInTheDocument();
     expect(gitRow.queryByText("Локальная запись")).not.toBeInTheDocument();
     expect(gitRow.queryByRole("button", { name: /Обновить/ })).not.toBeInTheDocument();
 
     const githubRow = within(screen.getByText("GitHub CLI").closest("li") as HTMLElement);
+    expect(githubRow.getByText("Для пользователя")).toBeInTheDocument();
     expect(githubRow.getByText("Доступно обновление: 2.108.0")).toBeInTheDocument();
     expect(githubRow.getByRole("button", { name: "Обновить" })).toBeEnabled();
+  });
+
+  it("hides the scope column entirely when the provider reports no install scope", async () => {
+    vi.spyOn(api, "listInstalled").mockResolvedValue([arpRecord]);
+    vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+
+    renderWithProviders(<InstalledPage />);
+
+    expect(await screen.findByText("Установлено: 1")).toBeInTheDocument();
+    expect(screen.queryByText("Область")).not.toBeInTheDocument();
+    expect(screen.queryByText("Неизвестно")).not.toBeInTheDocument();
+    expect(document.querySelector(".pkg-list")).toHaveClass("pkg-list--no-scope");
   });
 
   it("filters by text and by upgrades, showing 'Показано X из Y' while filters are active", async () => {
@@ -148,6 +163,8 @@ describe("InstalledPage on real winget-style data", () => {
     expect(d.getByText(LONG_ARP_ID)).toBeInTheDocument();
     expect(d.getByText("Локальная запись (ARP/MSIX)")).toBeInTheDocument();
     expect(d.getByText("версия неизвестна")).toBeInTheDocument();
+    expect(d.queryByText("Область")).not.toBeInTheDocument();
+    expect(d.queryByText("Неизвестно")).not.toBeInTheDocument();
     expect(
       d.getByText(/локальная запись вне каталога \(ARP\/MSIX\)/i),
     ).toBeInTheDocument();
