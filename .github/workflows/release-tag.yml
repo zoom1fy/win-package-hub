@@ -1,14 +1,12 @@
 name: Release Tag
 
-# Runs after CI succeeds on main. If Cargo.toml carries a version that has no
-# vX.Y.Z tag yet (a merged release PR, or the initial commit), it creates the tag
-# and calls the Release workflow directly. Tags pushed with GITHUB_TOKEN do not
-# trigger other workflows, hence the explicit reusable-workflow call.
+# Manual helper: creates the annotated tag for the version currently present in
+# Cargo.toml (if it does not exist yet) and calls the Release workflow.
+#
+# Releases are NEVER published automatically. Run this workflow from the
+# Actions tab / gh CLI (or push a vX.Y.Z tag manually, or run the Release
+# workflow) only when you explicitly decide to ship.
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -21,17 +19,15 @@ concurrency:
 jobs:
   tag:
     name: Create version tag
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     outputs:
       created: ${{ steps.tag.outputs.created }}
       tag: ${{ steps.tag.outputs.tag }}
       version: ${{ steps.tag.outputs.version }}
     steps:
-      - name: Checkout tested commit
+      - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
 
       - name: Create tag when the manifest version is not tagged yet
