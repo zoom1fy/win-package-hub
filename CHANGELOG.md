@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Features
 
 - Rust workspace with a UI-agnostic domain core (`wingui-core`) and runtime (`wingui-runtime`): job queue, batches, cancellation, retry, event bus with `seq`/`revision`, SQLite history, settings, query caches with invalidation, file logs and retention.
+- Discover search runs on a dedicated winget COM read worker, so the first search is not delayed behind background `installed`/`upgrades` loading at startup.
 - Winget integration through the COM API (`Microsoft.Management.Deployment`): catalog search, package details, installed packages, available upgrades, install/uninstall/upgrade with progress and cancellation, CLI fallback for pin/export.
 - Tauri 2 desktop shell with typed IPC commands and generated TypeScript bindings; React/TypeScript UI with Discover, Installed, Updates, Activity/history/log viewer, Sources and Settings.
 - Read-only sources list and Discover source filter (search only `winget`/`msstore` or all sources).
