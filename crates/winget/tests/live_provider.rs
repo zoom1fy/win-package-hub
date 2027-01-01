@@ -412,6 +412,18 @@ async fn live_installed_returns_non_empty_list() {
     println!(
         "  with_source={with_source}, unknown_versions={unknown_versions}, non_core_ids={non_core_ids}"
     );
+    assert_eq!(
+        with_source,
+        installed.len(),
+        "installed() must expose only winget source-correlated packages"
+    );
+    assert!(
+        installed
+            .iter()
+            .all(|entry| !entry.package.id.starts_with("ARP\\")
+                && !entry.package.id.starts_with("MSIX\\")),
+        "local ARP/MSIX registry entries must be filtered out"
+    );
     for entry in &installed {
         assert_eq!(entry.package.provider, winget_id());
         assert!(!entry.package.id.is_empty());

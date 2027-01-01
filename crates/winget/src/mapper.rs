@@ -220,12 +220,33 @@ pub(crate) fn map_installed_hit(
     })
 }
 
-/// Maps all installed hits, skipping entries without id.
+/// Maps installed hits that winget associates with a configured source.
+///
+/// winget's installed catalog also returns arbitrary Add/Remove Programs (ARP) registry
+/// entries (for example `ARP\Machine\X64\Steam App 2050650`, `Waves Ultimate_is1`, audio
+/// plug-ins) and uncorrelated MSIX records. They have no `source` and are not winget
+/// packages (winget cannot update them and uninstalling them via winget is unreliable), so
+/// they are hidden from the Installed view.
 pub(crate) fn map_installed_hits(
     provider: &ProviderId,
     hits: Vec<InstalledHit>,
 ) -> Vec<InstalledPackage> {
     hits.into_iter()
+        .filter(|hit| {
+            let correlated = hit
+                .source_name
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|name| !name.is_empty());
+            if !correlated {
+                tracing::debug!(
+                    id = %hit.id,
+                    name = %hit.name,
+                    "skipping installed entry not associated with a winget source (ARP/MSIX)"
+                );
+            }
+            correlated
+        })
         .filter_map(|hit| map_installed_hit(provider, hit))
         .collect()
 }
@@ -1306,20 +1327,26 @@ mod tests {
     }
 
     #[test]
-    fn installed_arp_style_ids_pass_through_unchanged() {
-        // winget's installed catalog reports uncorrelated entries with ARP ids; since
-        // T2.2 such ids (backslashes, spaces, braces) satisfy PackageRef::validate() and
-        // are passed through so the Installed list is complete.
-        let mut hit = installed_hit();
-        hit.id = "ARP\\Machine\\X64\\FabFilter Micro_is1".to_owned();
-        hit.source_name = None;
-        hit.source_id = None;
-        let installed = map_installed_hit(&provider(), hit).unwrap();
-        assert_eq!(
-            installed.package.id,
-            "ARP\\Machine\\X64\\FabFilter Micro_is1"
-        );
-        assert!(installed.package.validate().is_ok());
+    fn installed_uncorrelated_arp_and_msix_entries_are_filtered_out() {
+        // Uncorrelated ARP records (Steam games, Waves plug-ins, ...) and MSIX records
+        // have no source and must not appear in the Installed list; source-correlated
+        // packages stay.
+        let normal = installed_hit();
+        let normal_id = normal.id.clone();
+        assert!(normal.source_name.is_some());
+        let mut arp = installed_hit();
+        arp.id = "ARP\\Machine\\X64\\Steam App 2050650".to_owned();
+        arp.source_name = None;
+        arp.source_id = None;
+        let mut msix = installed_hit();
+        msix.id = "MSIX\\Microsoft.AV1VideoExtension_1.3.20.0_x64__8wekyb3d8bbwe".to_owned();
+        msix.source_name = None;
+        msix.source_id = None;
+
+        let installed = map_installed_hits(&provider(), vec![arp, normal, msix]);
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].package.id, normal_id);
+        assert_eq!(installed[0].package.source.as_deref(), Some("winget"));
     }
 
     #[test]

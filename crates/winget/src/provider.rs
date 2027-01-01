@@ -101,12 +101,11 @@
 //!   skipped with a warning.
 //! * `scope` is [`wingui_core::InstallScopeInfo::Unknown`]: the COM read DTOs do not
 //!   report it. Availability of updates is exposed through `upgrades()`.
-//! * `installed()` passes winget's installed catalog through as-is. Uncorrelated entries
-//!   have ARP-style ids (for example `ARP\Machine\X64\App_is1`, with backslashes, spaces
-//!   and braces); they are kept so the Installed list is complete. Since T2.2
-//!   `PackageRef::validate()` accepts printable ids like these (provider/source remain
-//!   strict), so read/remove requests for them reach the provider; `details` on an ARP id
-//!   typically returns `NotFound`.
+//! * `installed()` returns only entries winget associates with a configured source. The
+//!   underlying installed catalog also lists arbitrary Add/Remove Programs records
+//!   (`ARP\Machine\X64\Steam App <id>`, `ARP\Machine\X64\Waves Ultimate_is1`, plug-ins) and
+//!   uncorrelated MSIX entries without a source; `mapper::map_installed_hits` filters those
+//!   out so the Installed view contains winget-managed packages, not every registry entry.
 
 use std::fs;
 use std::future::Future;

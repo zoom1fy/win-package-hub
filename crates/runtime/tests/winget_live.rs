@@ -148,7 +148,11 @@ async fn run_live(started: Instant) {
     assert!(installed
         .iter()
         .all(|package| package.package.provider == winget));
-    let arp_like = installed
+    let uncorrelated = installed
+        .iter()
+        .filter(|package| package.package.source.is_none())
+        .collect::<Vec<_>>();
+    let local_registry_ids = installed
         .iter()
         .filter(|package| {
             package.package.id.starts_with("ARP\\")
@@ -156,19 +160,19 @@ async fn run_live(started: Instant) {
                 || package.package.id.starts_with('{')
         })
         .collect::<Vec<_>>();
-    // Every installed entry must be a valid `PackageRef`, including ARP/MSIX ids with
-    // backslashes, braces, inner spaces and non-ASCII letters: the UI must be able to pass
-    // any installed package id back into commands (`details`, `uninstall`, ...).
+    // Only winget source-correlated packages are exposed: ARP records (Steam games,
+    // Waves plug-ins, ...) and uncorrelated MSIX entries stay hidden.
     let invalid_installed: Vec<&str> = installed
         .iter()
         .filter(|package| package.package.validate().is_err())
         .map(|package| package.package.id.as_str())
         .collect();
     println!(
-        "[installed +{:.2?}] {} packages ({} ARP/MSIX-style ids, {} fail PackageRef::validate)",
+        "[installed +{:.2?}] {} winget-managed packages ({} without source, {} local ARP/MSIX ids, {} fail PackageRef::validate)",
         started.elapsed(),
         installed.len(),
-        arp_like.len(),
+        uncorrelated.len(),
+        local_registry_ids.len(),
         invalid_installed.len()
     );
     assert!(
@@ -176,15 +180,13 @@ async fn run_live(started: Instant) {
         "installed packages must be valid PackageRefs: {invalid_installed:?}"
     );
     assert!(
-        !arp_like.is_empty(),
-        "expected at least one ARP/MSIX-style installed id on a real Windows machine"
+        uncorrelated.is_empty(),
+        "installed list must not contain uncorrelated ARP/MSIX records: {uncorrelated:?}"
     );
-    for sample in arp_like.iter().take(3) {
-        println!(
-            "  ARP/MSIX-id sample: {} (source={:?})",
-            sample.package.id, sample.package.source
-        );
-    }
+    assert!(
+        local_registry_ids.is_empty(),
+        "installed list must not contain local ARP/MSIX ids: {local_registry_ids:?}"
+    );
     for package in installed.iter().take(5) {
         println!(
             "  {} version={} source={:?} scope={:?}",
@@ -227,38 +229,6 @@ async fn run_live(started: Instant) {
     }
     let upgrades_cached = service.upgrades(false).await.expect("cached upgrades");
     assert_eq!(upgrades_cached, upgrades);
-
-    // 5b. ARP ids now pass request validation and reach the provider instead of failing
-    // with `invalid_request`. `details` on an ARP id (source = None) looks in the remote
-    // catalog, which does not contain local-only ARP entries: the expected outcome is a
-    // typed `NotFound` (or details if winget correlates it), never `InvalidRequest`.
-    for package in arp_like.iter().take(2) {
-        let outcome = service.details(&package.package).await;
-        match &outcome {
-            Ok(details) => println!(
-                "[details ARP +{:.2?}] {} -> Ok({:?})",
-                started.elapsed(),
-                package.package.id,
-                details.name
-            ),
-            Err(error) => {
-                println!(
-                    "[details ARP +{:.2?}] {} -> Err({error:?})",
-                    started.elapsed(),
-                    package.package.id
-                );
-                assert!(
-                    matches!(
-                        error,
-                        wingui_runtime::AppError::Provider(
-                            wingui_core::ProviderError::NotFound { .. }
-                        )
-                    ),
-                    "details on an ARP id must be NotFound (not invalid_request): {error:?}"
-                );
-            }
-        }
-    }
 
     // 6. Read-only: explicit reads never emit DataChanged and leave history empty.
     assert_eq!(

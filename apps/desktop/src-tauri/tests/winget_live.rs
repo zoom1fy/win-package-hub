@@ -205,8 +205,8 @@ async fn run_live(started: Instant) {
         details.versions.len()
     );
 
-    // 4. list_installed: every DTO converts back to a valid `PackageRef` (ARP/MSIX ids
-    // included); the cache is bypassed with force=true.
+    // 4. list_installed: only winget source-correlated packages; ARP records (Steam games,
+    // Waves plug-ins, ...) and uncorrelated MSIX entries are hidden by the provider.
     let installed = commands::list_installed_impl(
         &svc,
         ListInstalledRequestDto {
@@ -217,27 +217,30 @@ async fn run_live(started: Instant) {
     .await
     .expect("list installed");
     assert!(!installed.is_empty(), "installed list must not be empty");
-    let mut arp_like: Vec<PackageRef> = Vec::new();
+    let mut uncorrelated: Vec<String> = Vec::new();
+    let mut local_ids: Vec<String> = Vec::new();
     let mut invalid: Vec<String> = Vec::new();
     for item in &installed {
         assert_eq!(item.package.provider, "winget");
-        match PackageRef::try_from(item.package.clone()) {
-            Ok(package) => {
-                if package.id.starts_with("ARP\\")
-                    || package.id.starts_with("MSIX\\")
-                    || package.id.starts_with('{')
-                {
-                    arp_like.push(package);
-                }
-            }
-            Err(error) => invalid.push(format!("{}: {}", item.package.id, error.message)),
+        if item.package.source.is_none() {
+            uncorrelated.push(item.package.id.clone());
+        }
+        if item.package.id.starts_with("ARP\\")
+            || item.package.id.starts_with("MSIX\\")
+            || item.package.id.starts_with('{')
+        {
+            local_ids.push(item.package.id.clone());
+        }
+        if let Err(error) = PackageRef::try_from(item.package.clone()) {
+            invalid.push(format!("{}: {}", item.package.id, error.message));
         }
     }
     println!(
-        "[installed +{:.2?}] {} packages, {} ARP/MSIX-style, {} fail DTO->PackageRef validation",
+        "[installed +{:.2?}] {} winget-managed packages ({} without source, {} local ARP/MSIX ids, {} fail DTO->PackageRef validation)",
         started.elapsed(),
         installed.len(),
-        arp_like.len(),
+        uncorrelated.len(),
+        local_ids.len(),
         invalid.len()
     );
     assert!(
@@ -245,48 +248,21 @@ async fn run_live(started: Instant) {
         "every installed DTO must convert to PackageRef: {invalid:?}"
     );
     assert!(
-        !arp_like.is_empty(),
-        "expected ARP/MSIX-style installed ids on a real Windows machine"
+        uncorrelated.is_empty(),
+        "installed list must not contain uncorrelated ARP/MSIX records: {uncorrelated:?}"
     );
-    for sample in arp_like.iter().take(3) {
-        println!("  ARP/MSIX sample: {}", sample.id);
+    assert!(
+        local_ids.is_empty(),
+        "installed list must not contain local ARP/MSIX ids: {local_ids:?}"
+    );
+    for sample in installed.iter().take(5) {
+        println!(
+            "  {} version={} source={:?}",
+            sample.package.id, sample.installed_version, sample.package.source
+        );
     }
 
-    // 5. details on ARP ids through the desktop command: the id passes validation and reaches
-    // the provider (typed `not_found` from the remote catalog, never `invalid_request`).
-    for package in arp_like.iter().take(2) {
-        let dto = PackageRefDto::from(package.clone());
-        let outcome = commands::get_package_details_impl(&svc, "winget", dto).await;
-        match &outcome {
-            Ok(details) => println!(
-                "[details ARP +{:.2?}] {} -> Ok({:?})",
-                started.elapsed(),
-                package.id,
-                details.name
-            ),
-            Err(error) => {
-                println!(
-                    "[details ARP +{:.2?}] {} -> Err(code={}, retryable={})",
-                    started.elapsed(),
-                    package.id,
-                    error.code,
-                    error.retryable
-                );
-                assert_ne!(
-                    error.code, "invalid_request",
-                    "ARP id must pass IPC validation: {}",
-                    error.message
-                );
-                assert_eq!(
-                    error.code, "not_found",
-                    "unexpected error for ARP details: {}",
-                    error.message
-                );
-            }
-        }
-    }
-
-    // 6. list_upgrades: every candidate DTO is a valid PackageRef.
+    // 5. list_upgrades: every candidate DTO is a valid PackageRef.
     let upgrades = commands::list_upgrades_impl(
         &svc,
         ListUpgradesRequestDto {
