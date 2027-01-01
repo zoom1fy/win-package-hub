@@ -31,7 +31,7 @@ use wingui_runtime::{AppError, AppService};
 use wingui_testkit::FakeProvider;
 use wingui_winget::WingetProvider;
 
-use crate::commands::show_main_window;
+use crate::commands::{show_main_window, MAIN_WINDOW_LABEL};
 use crate::events::spawn_event_pump;
 use crate::lifecycle::{create_tray, TRAY_ID};
 use crate::notifications::spawn_notification_task;
@@ -63,6 +63,8 @@ pub const REFRESH_DEBOUNCE: Duration = Duration::from_millis(250);
 /// Fallback timeout after which the main window is shown even if the frontend never calls
 /// `ui_ready`.
 pub const WINDOW_FALLBACK_DELAY: Duration = Duration::from_secs(3);
+/// Default WebView zoom factor (110%): the UI was calibrated a bit too compact.
+pub const APP_UI_ZOOM: f64 = 1.1;
 
 /// Which providers [`create_service`] registers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -453,6 +455,7 @@ pub fn setup(
     specta: &SpectaBuilder,
 ) -> Result<(), Box<dyn std::error::Error>> {
     specta.mount_events(app)?;
+    apply_initial_zoom(app.handle());
 
     let default_dir = app.path().app_local_data_dir()?;
     let env_dir = std::env::var_os("WPH_DATA_DIR");
@@ -528,6 +531,18 @@ pub fn setup(
     });
     spawn_window_fallback(app.handle().clone(), WINDOW_FALLBACK_DELAY);
     Ok(())
+}
+
+/// Applies the default UI scale to the main WebView; a missing window or zoom failure is
+/// logged and never prevents the app from starting.
+fn apply_initial_zoom(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+        tracing::warn!("main window not found; skipping initial UI zoom");
+        return;
+    };
+    if let Err(error) = window.set_zoom(APP_UI_ZOOM) {
+        tracing::warn!(%error, zoom = APP_UI_ZOOM, "failed to apply initial UI zoom");
+    }
 }
 
 /// Spawns the timer that shows the main window if the frontend has not called `ui_ready`
