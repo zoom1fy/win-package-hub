@@ -27,6 +27,7 @@ const WINMD_FILE_NAME: &str = "Microsoft.Management.Deployment.winmd";
 fn main() {
     println!("cargo:rerun-if-changed=helper.rc");
     println!("cargo:rerun-if-changed=helper.manifest");
+    println!("cargo:rerun-if-changed=../desktop/src-tauri/icons/icon.ico");
     if let Err(err) = embed_resource::compile("helper.rc", embed_resource::NONE).manifest_required()
     {
         panic!("failed to embed helper.manifest into win-package-hub-helper.exe: {err}");

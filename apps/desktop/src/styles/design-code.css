@@ -138,10 +138,15 @@ a {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  overflow: hidden;
   border-radius: 9px;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  box-shadow: var(--brand-shadow);
+  /* Graphite tile in both themes so the in-app mark matches the app/tray icon. */
+  background: linear-gradient(155deg, #1a1e24 0%, #0b0d10 58%, #08090b 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(126, 136, 150, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.35),
+    0 6px 14px rgba(0, 0, 0, 0.22);
 }
 
 .brand-mark__svg {
@@ -150,8 +155,16 @@ a {
   height: 100%;
 }
 
-.brand-mark__signal {
-  fill: var(--brand-signal);
+.brand-mark__top {
+  fill: #c8f05a;
+}
+
+.brand-mark__left {
+  fill: #f2f0e9;
+}
+
+.brand-mark__right {
+  fill: #9a978e;
 }
 
 .sidebar__brand-text {

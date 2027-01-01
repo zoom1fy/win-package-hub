@@ -4,9 +4,10 @@
     Generates the SIGNAL application/tray icon set for win-package-hub.
 
 .DESCRIPTION
-    Draws the icon as vector shapes with GDI+ (System.Drawing) at a large
-    supersampled size, downsamples with high-quality bicubic interpolation and
-    writes:
+    Draws the SIGNAL parcel-cube icon (isometric cube: lime top facet, paper
+    left facet, warm-stone right facet on a graphite tile) with GDI+
+    (System.Drawing) at a large supersampled size, downsamples with high-quality
+    bicubic interpolation and writes:
       apps/desktop/src-tauri/icons/icon.ico     (16,20,24,32,40,48,64,128,256; PNG frames)
       apps/desktop/src-tauri/icons/icon.png     (512)
       apps/desktop/src-tauri/icons/32x32.png
@@ -94,28 +95,38 @@ function New-SignalIconBitmap {
     $borderPen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
     $g.DrawPath($borderPen, $tile)
 
-    # Lime "W" stroke, deliberately bold so it stays readable at 16-24px.
-    $stroke = [single](3.35 * $s)
-    $wPen = New-Object System.Drawing.Pen($Lime, $stroke)
-    $wPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $wPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $wPen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
-    $points = @(
-        (New-Object System.Drawing.PointF((6.2 * $s), (10.7 * $s))),
-        (New-Object System.Drawing.PointF((10.3 * $s), (21.3 * $s))),
-        (New-Object System.Drawing.PointF((16.0 * $s), (13.3 * $s))),
-        (New-Object System.Drawing.PointF((21.7 * $s), (21.3 * $s))),
-        (New-Object System.Drawing.PointF((25.8 * $s), (10.7 * $s)))
+    # SIGNAL parcel: a clean isometric cube. Lime top facet, warm paper left facet,
+    # warm-stone right facet. Each face is inset slightly toward its centroid so the
+    # thin graphite seams stay crisp at 16-24px. No letters, no extra dots.
+    $paperBrush = New-Object System.Drawing.SolidBrush([System.Drawing.ColorTranslator]::FromHtml('#F2F0E9'))
+    $stoneBrush = New-Object System.Drawing.SolidBrush([System.Drawing.ColorTranslator]::FromHtml('#9A978E'))
+    $limeBrush = New-Object System.Drawing.SolidBrush($Lime)
+
+    $topFace = @(
+        (New-Object System.Drawing.PointF((16.0 * $s), (4.9 * $s))),
+        (New-Object System.Drawing.PointF((26.3 * $s), (10.0 * $s))),
+        (New-Object System.Drawing.PointF((16.0 * $s), (15.2 * $s))),
+        (New-Object System.Drawing.PointF((5.7 * $s), (10.0 * $s)))
     )
-    $g.DrawLines($wPen, [System.Drawing.PointF[]]$points)
+    $leftFace = @(
+        (New-Object System.Drawing.PointF((5.4 * $s), (10.47 * $s))),
+        (New-Object System.Drawing.PointF((15.7 * $s), (15.67 * $s))),
+        (New-Object System.Drawing.PointF((15.7 * $s), (26.73 * $s))),
+        (New-Object System.Drawing.PointF((5.4 * $s), (21.63 * $s)))
+    )
+    $rightFace = @(
+        (New-Object System.Drawing.PointF((16.3 * $s), (15.67 * $s))),
+        (New-Object System.Drawing.PointF((26.6 * $s), (10.47 * $s))),
+        (New-Object System.Drawing.PointF((26.6 * $s), (21.63 * $s))),
+        (New-Object System.Drawing.PointF((16.3 * $s), (26.73 * $s)))
+    )
+    $g.FillPolygon($limeBrush, [System.Drawing.PointF[]]$topFace)
+    $g.FillPolygon($paperBrush, [System.Drawing.PointF[]]$leftFace)
+    $g.FillPolygon($stoneBrush, [System.Drawing.PointF[]]$rightFace)
 
-    # Small lime signal dot at the top-right.
-    $dotRadius = [single](1.9 * $s)
-    $dotBrush = New-Object System.Drawing.SolidBrush($Lime)
-    $g.FillEllipse($dotBrush, (26.3 * $s - $dotRadius), (6.4 * $s - $dotRadius), (2.0 * $dotRadius), (2.0 * $dotRadius))
-
-    $dotBrush.Dispose()
-    $wPen.Dispose()
+    $limeBrush.Dispose()
+    $paperBrush.Dispose()
+    $stoneBrush.Dispose()
     $borderPen.Dispose()
     $borderBrush.Dispose()
     $fillBrush.Dispose()
@@ -264,7 +275,7 @@ function New-PreviewBitmap {
     $f256.Dispose()
     $f256small.Dispose()
 
-    $g.DrawString('graphite #0B0C0E / lime #C8F05A', $small, (New-Object System.Drawing.SolidBrush($mutedLight)), [single]$x0, [single]384)
+    $g.DrawString('parcel cube · graphite #0B0C0E / lime #C8F05A', $small, (New-Object System.Drawing.SolidBrush($mutedLight)), [single]$x0, [single]384)
 
     $titleBrush.Dispose()
     $subBrush.Dispose()
