@@ -158,12 +158,12 @@ describe("DiscoverPage", () => {
         provider: "winget",
         query: { text: "git", sources: null, limit: 50, exact_id: false },
       });
+      // A single loading indicator: one status line + skeleton rows, no duplicate spinners.
+      expect(screen.getAllByText("Поиск по источникам winget и Microsoft Store…")).toHaveLength(1);
       expect(
-        screen.getAllByText("Поиск по источникам winget и Microsoft Store…").length,
-      ).toBeGreaterThan(0);
-      expect(
-        screen.getByText("Первый запрос может занять несколько секунд: опрашиваются оба источника."),
-      ).toBeInTheDocument();
+        screen.queryByText("Первый запрос может занять несколько секунд: опрашиваются оба источника."),
+      ).not.toBeInTheDocument();
+      expect(container.querySelectorAll(".spinner")).toHaveLength(1);
 
       // Submitting the same query again while it is in flight must not issue a duplicate request.
       fireEvent.submit(input.closest("form") as HTMLFormElement);

@@ -119,11 +119,6 @@ export function DiscoverPage() {
               aria-label={t("discover.searchLabel")}
               autoComplete="off"
               spellCheck={false}
-              trailing={
-                query.length >= SEARCH_MIN_CHARS && searchQuery.isFetching ? (
-                  <Spinner size={14} label={null} />
-                ) : undefined
-              }
             />
             <Button type="submit" variant="primary" disabled={trimmedInput.length < SEARCH_MIN_CHARS}>
               {t("action.find")}
@@ -191,14 +186,7 @@ export function DiscoverPage() {
                 description={trimmedInput.length === 1 ? t("discover.minChars") : t("discover.startHint")}
               />
             ) : waitingForFirstResult ? (
-              <div className="card-pad discover-loading" role="status" aria-live="polite">
-                <div className="discover-loading__title">
-                  <Spinner size={14} label={null} />
-                  <span>{searchingLabel}</span>
-                </div>
-                {activeSource ? null : (
-                  <div className="discover-loading__hint">{t("discover.searchingSlowHint")}</div>
-                )}
+              <div className="card-pad">
                 <SkeletonList rows={5} height={62} />
               </div>
             ) : searchQuery.isError && !hasData ? (

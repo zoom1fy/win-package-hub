@@ -66,7 +66,6 @@ export const ru = {
   "discover.truncated": "Показаны не все совпадения — уточните запрос",
   "discover.searching": "Идёт поиск…",
   "discover.searchingSources": "Поиск по источникам winget и Microsoft Store…",
-  "discover.searchingSlowHint": "Первый запрос может занять несколько секунд: опрашиваются оба источника.",
   "discover.sourceTitle": "Источник: {source}",
   "discover.sourceFilterLabel": "Источник",
   "discover.sourceFilterAll": "Все источники",
