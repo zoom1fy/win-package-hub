@@ -27,18 +27,38 @@
 ```powershell
 cd apps\desktop
 npm install
-npm run build
-npm run tauri -- build --debug --no-bundle   # → target\debug\win-package-hub.exe (+ WinMD рядом)
+npm run build:debug                           # = tauri build --debug --no-bundle → target\debug\win-package-hub.exe
+cd ..\..
 cargo build -p wingui-helper                  # → target\debug\win-package-hub-helper.exe (нужен для machine-scope)
-.\..\..\target\debug\win-package-hub.exe      # реальный winget по умолчанию
+.\target\debug\win-package-hub.exe            # реальный winget по умолчанию
 ```
+
+> Важно: не запускайте exe, собранный обычным `cargo build -p wingui-desktop` / `cargo build --workspace`:
+> такая debug-сборка Tauri открывает `devUrl` (`http://127.0.0.1:1420`) и без запущенного Vite показывает
+> «Не удаётся открыть эту страницу». Для standalone-запуска используйте `npm run build:debug`
+> (или `npm run tauri dev` для разработки с Vite).
 
 Демо-режим без реального winget:
 
 ```powershell
 $env:WPH_FAKE_PROVIDER = "1"
-.\..\..\target\debug\win-package-hub.exe
+.\target\debug\win-package-hub.exe
 ```
+
+### Release-сборка (portable, без установщика)
+
+```powershell
+cd apps\desktop
+npm run build:release                         # = tauri build --no-bundle → target\release\win-package-hub.exe
+cd ..\..
+cargo build --release -p wingui-helper --locked
+.\target\release\win-package-hub.exe
+```
+
+Рядом с exe в `target\release\` должны лежать `win-package-hub-helper.exe` и
+`Microsoft.Management.Deployment.winmd`. NSIS-установщик пока не настроен (`bundle.active=false`),
+поэтому локальный «релиз» — это оптимизированный portable-exe; опубликовать GitHub Release можно
+только вручную через workflow `Release` (см. `docs/releasing.md`).
 
 Переменные окружения: `WPH_FAKE_PROVIDER` (демо-провайдер), `WPH_DATA_DIR` (каталог данных,
 по умолчанию `%LOCALAPPDATA%\com.winpackagehub.desktop`), `WPH_LOG` (фильтр tracing),
