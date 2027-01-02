@@ -175,12 +175,25 @@ pub async fn list_installed_impl(
     svc: &AppService,
     req: ListInstalledRequestDto,
 ) -> Result<Vec<InstalledPackageDto>, ApiError> {
-    let installed = match req.provider.as_deref() {
-        Some(provider) => {
-            let provider = parse_provider_id(provider)?;
-            svc.query().installed_for(&provider, req.force).await?
+    let provider = match req.provider.as_deref() {
+        Some(provider) => Some(parse_provider_id(provider)?),
+        None => None,
+    };
+    let installed = match req.limit {
+        Some(0) => {
+            return Err(ApiError::invalid_request(
+                "installed preview limit must be at least 1",
+            ))
         }
-        None => svc.installed(req.force).await?,
+        Some(limit) => {
+            svc.query()
+                .installed_limited(provider.as_ref(), limit)
+                .await?
+        }
+        None => match provider {
+            Some(provider) => svc.query().installed_for(&provider, req.force).await?,
+            None => svc.installed(req.force).await?,
+        },
     };
     Ok(installed.into_iter().map(Into::into).collect())
 }

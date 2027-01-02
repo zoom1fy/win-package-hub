@@ -1566,9 +1566,10 @@ impl From<SettingsDto> for Settings {
 // Requests for list_* commands
 // ---------------------------------------------------------------------------------------------
 
-/// Request of `list_installed`: optional provider filter and cache bypass.
+/// Request of `list_installed`: optional provider filter, cache bypass and progressive
+/// preview limit.
 ///
-/// Missing fields default to `{ provider: null, force: false }`.
+/// Missing fields default to `{ provider: null, force: false, limit: null }`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(default)]
 pub struct ListInstalledRequestDto {
@@ -1576,6 +1577,10 @@ pub struct ListInstalledRequestDto {
     pub provider: Option<String>,
     /// Bypass the query cache.
     pub force: bool,
+    /// When set (>= 1), return at most this many raw catalog entries as a progressive
+    /// preview without using or updating the query cache; `null`/omitted returns the
+    /// full cached list.
+    pub limit: Option<u32>,
 }
 
 /// Request of `list_upgrades`: optional provider filter and cache bypass.

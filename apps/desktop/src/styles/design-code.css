@@ -2529,6 +2529,26 @@ a {
   white-space: nowrap;
 }
 
+.toolbar__loading,
+.installed-loading__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.installed-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.installed-loading__status {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
 .loading-hint {
   display: flex;
   align-items: center;

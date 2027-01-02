@@ -236,6 +236,21 @@ impl WingetProvider {
         with_timeout("list_sources", SOURCES_TIMEOUT, run).await
     }
 
+    /// Fetches installed packages with an optional winget `ResultLimit` (`0` = all).
+    async fn fetch_installed(&self, limit: u32) -> Result<Vec<InstalledPackage>, ProviderError> {
+        let provider = &self.inner.id;
+        let run = async {
+            let client = self
+                .client()
+                .await
+                .map_err(|err| mapper::map_winget_error(err, provider, None))?;
+            let raw = run_blocking(move || client.installed(limit)).await?;
+            let hits = raw.map_err(|err| mapper::map_winget_error(err, provider, None))?;
+            Ok(mapper::map_installed_hits(provider, hits.items))
+        };
+        with_timeout("installed", INSTALLED_TIMEOUT, run).await
+    }
+
     fn is_client_initialized(&self) -> bool {
         self.inner
             .client
@@ -894,18 +909,11 @@ impl PackageProvider for WingetProvider {
     }
 
     async fn installed(&self) -> Result<Vec<InstalledPackage>, ProviderError> {
-        let provider = &self.inner.id;
-        let run = async {
-            let client = self
-                .client()
-                .await
-                .map_err(|err| mapper::map_winget_error(err, provider, None))?;
-            // `limit == 0` requests the complete list.
-            let raw = run_blocking(move || client.installed(0)).await?;
-            let hits = raw.map_err(|err| mapper::map_winget_error(err, provider, None))?;
-            Ok(mapper::map_installed_hits(provider, hits.items))
-        };
-        with_timeout("installed", INSTALLED_TIMEOUT, run).await
+        self.fetch_installed(0).await
+    }
+
+    async fn installed_limited(&self, limit: u32) -> Result<Vec<InstalledPackage>, ProviderError> {
+        self.fetch_installed(limit).await
     }
 
     async fn upgrades(&self) -> Result<Vec<UpgradeCandidate>, ProviderError> {

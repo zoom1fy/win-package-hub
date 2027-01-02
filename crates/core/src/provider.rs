@@ -56,6 +56,15 @@ pub trait PackageProvider: Send + Sync {
     /// Lists packages currently installed on the machine.
     async fn installed(&self) -> Result<Vec<InstalledPackage>, ProviderError>;
 
+    /// Progressive installed preview: returns at most `limit` raw catalog entries without
+    /// using or updating the full-list cache. Providers may return fewer entries when local
+    /// rows are filtered out; callers ramp `limit` up and finish with [`Self::installed`].
+    async fn installed_limited(&self, limit: u32) -> Result<Vec<InstalledPackage>, ProviderError> {
+        let mut installed = self.installed().await?;
+        installed.truncate(limit as usize);
+        Ok(installed)
+    }
+
     /// Lists installed packages that have an applicable upgrade.
     async fn upgrades(&self) -> Result<Vec<UpgradeCandidate>, ProviderError>;
 

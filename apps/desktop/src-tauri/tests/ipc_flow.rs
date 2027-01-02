@@ -270,6 +270,7 @@ async fn catalog_commands_work_with_fake_provider() {
         ListInstalledRequestDto {
             provider: Some("fake".into()),
             force: false,
+            limit: None,
         },
     )
     .await
@@ -290,11 +291,48 @@ async fn catalog_commands_work_with_fake_provider() {
     assert_eq!(js[0]["installed_version"], "2.46.0");
     assert_eq!(js[0]["scope"], "user");
 
+    let preview = commands::list_installed_impl(
+        &env.svc,
+        ListInstalledRequestDto {
+            provider: Some("fake".into()),
+            force: false,
+            limit: Some(1),
+        },
+    )
+    .await
+    .expect("installed preview");
+    assert_eq!(preview.len(), 1);
+
+    let preview_all = commands::list_installed_impl(
+        &env.svc,
+        ListInstalledRequestDto {
+            provider: None,
+            force: false,
+            limit: Some(2),
+        },
+    )
+    .await
+    .expect("installed preview for all providers");
+    assert_eq!(preview_all.len(), 2);
+
+    let zero_limit = commands::list_installed_impl(
+        &env.svc,
+        ListInstalledRequestDto {
+            provider: Some("fake".into()),
+            force: false,
+            limit: Some(0),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(zero_limit.code, "invalid_request");
+
     let unknown = commands::list_installed_impl(
         &env.svc,
         ListInstalledRequestDto {
             provider: Some("winget".into()),
             force: false,
+            limit: None,
         },
     )
     .await
@@ -406,6 +444,7 @@ async fn submit_job_flow_supports_dedup_status_and_events() {
         ListInstalledRequestDto {
             provider: Some("fake".into()),
             force: true,
+            limit: None,
         },
     )
     .await

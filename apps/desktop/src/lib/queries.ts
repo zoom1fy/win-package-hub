@@ -1,8 +1,12 @@
 // Shared TanStack Query hooks for server state (catalog, installed, upgrades, logs).
 // Jobs/batches live in the Zustand jobs store instead.
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { PackageRefDto, ProviderSnapshotDto } from "../bindings";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import type {
+  InstalledPackageDto,
+  PackageRefDto,
+  ProviderSnapshotDto,
+} from "../bindings";
 import { api } from "./ipc";
 import { queryKeys } from "./queryClient";
 import { packageKey } from "./format";
@@ -14,6 +18,13 @@ export const JOB_LOG_POLL_MS = 300;
 
 export const SEARCH_LIMIT = 50;
 export const SEARCH_MIN_CHARS = 2;
+/**
+ * Progressive preview cap for the first installed-list fetch. winget has no pagination:
+ * the preview call returns the first N raw catalog entries, which are filtered down to
+ * winget-managed packages client-side (~30 visible rows for N=80); the final uncapped
+ * call fills and caches the complete list.
+ */
+export const INSTALLED_PREVIEW_LIMITS = [80] as const;
 
 /** Catalog requests need a provider that is at least partially usable. */
 export function isCatalogUsable(provider: ProviderSnapshotDto | null): boolean {
@@ -21,11 +32,32 @@ export function isCatalogUsable(provider: ProviderSnapshotDto | null): boolean {
   return provider.status.state === "ready" || provider.status.state === "degraded";
 }
 
-/** Installed packages of a provider (`null` = aggregate across all providers). */
+/**
+ * Installed packages of a provider (`null` = aggregate across all providers).
+ *
+ * On a cold load (no cached rows) the first preview limits are rendered as they arrive
+ * via `setQueryData`, so rows appear before winget has finished correlating the whole
+ * list; the final uncapped call replaces the preview with the complete cached result.
+ */
 export function useInstalled(providerId: string | null, enabled = true) {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: queryKeys.installed(providerId),
-    queryFn: () => api.listInstalled({ provider: providerId }),
+    queryFn: async () => {
+      const key = queryKeys.installed(providerId);
+      const existing = queryClient.getQueryData<InstalledPackageDto[]>(key);
+      const canPreview = !existing || existing.length === 0;
+      if (canPreview) {
+        for (const limit of INSTALLED_PREVIEW_LIMITS) {
+          const preview = await api.listInstalled({ provider: providerId, limit });
+          if (preview.length > 0) queryClient.setQueryData(key, preview);
+        }
+      }
+      // Not consuming `signal` is deliberate: navigating away (Discover -> Installed) must
+      // not cancel the in-flight progressive fetch, so previews continue and the full list
+      // is cached for the next observer.
+      return api.listInstalled({ provider: providerId });
+    },
     enabled,
   });
 }

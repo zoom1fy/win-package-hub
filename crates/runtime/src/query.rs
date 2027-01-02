@@ -166,6 +166,25 @@ impl QueryService {
         Ok(value)
     }
 
+    /// Progressive installed preview for one provider (or all providers when `None`):
+    /// returns at most `limit` raw entries per provider without using/updating caches.
+    /// Callers ramp `limit` up and finish with the cached full [`Self::installed`] list.
+    pub async fn installed_limited(
+        &self,
+        provider_id: Option<&ProviderId>,
+        limit: u32,
+    ) -> Result<Vec<InstalledPackage>, AppError> {
+        let providers = match provider_id {
+            Some(provider_id) => vec![self.registry.get(provider_id)?],
+            None => self.registry.providers(),
+        };
+        let mut all = Vec::new();
+        for provider in providers {
+            all.extend(provider.installed_limited(limit).await?);
+        }
+        Ok(all)
+    }
+
     /// Upgrades of one provider, using its cache unless `force` or stale.
     pub async fn upgrades_for(
         &self,

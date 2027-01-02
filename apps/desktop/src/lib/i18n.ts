@@ -149,6 +149,8 @@ export const ru = {
   "installed.searchPlaceholder": "Поиск по названию или идентификатору…",
   "installed.onlyUpgradable": "Только с обновлениями",
   "installed.count": "Установлено: {count}",
+  "installed.loading": "Загружаю установленные пакеты…",
+  "installed.loadedSoFar": "Загружено: {count}…",
   "installed.shown": "Показано {shown} из {total}",
   "installed.versionUnknown": "версия неизвестна",
   "installed.versionUnknownHint": "Установленная версия не указана (исходное значение: {raw})",

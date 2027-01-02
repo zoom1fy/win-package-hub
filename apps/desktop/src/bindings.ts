@@ -695,15 +695,22 @@ export type LanguageDto =
 "en";
 
 /**
- *  Request of `list_installed`: optional provider filter and cache bypass.
+ *  Request of `list_installed`: optional provider filter, cache bypass and progressive
+ *  preview limit.
  * 
- *  Missing fields default to `{ provider: null, force: false }`.
+ *  Missing fields default to `{ provider: null, force: false, limit: null }`.
  */
 export type ListInstalledRequestDto = {
 	/**  Only packages of this provider; `null`/omitted means every registered provider. */
 	provider?: string | null,
 	/**  Bypass the query cache. */
 	force?: boolean,
+	/**
+	 *  When set (>= 1), return at most this many raw catalog entries as a progressive
+	 *  preview without using or updating the query cache; `null`/omitted returns the
+	 *  full cached list.
+	 */
+	limit?: number | null,
 };
 
 /**

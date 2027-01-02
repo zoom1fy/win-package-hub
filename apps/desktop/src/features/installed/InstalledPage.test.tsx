@@ -126,6 +126,37 @@ describe("InstalledPage on real winget-style data", () => {
     expect(document.querySelector(".pkg-list")).toHaveClass("pkg-list--no-scope");
   });
 
+  it("shows a loading status and renders preview rows before the full installed list finishes", async () => {
+    let resolvePreview: (value: InstalledPackageDto[]) => void = () => undefined;
+    let resolveFull: (value: InstalledPackageDto[]) => void = () => undefined;
+    const listSpy = vi.spyOn(api, "listInstalled").mockImplementation(({ limit }) => {
+      if (limit === 80) {
+        return new Promise((resolve) => {
+          resolvePreview = resolve;
+        });
+      }
+      return new Promise((resolve) => {
+        resolveFull = resolve;
+      });
+    });
+    vi.spyOn(api, "listUpgrades").mockResolvedValue([]);
+
+    renderWithProviders(<InstalledPage />);
+    expect(screen.getByText("Загружаю установленные пакеты…")).toBeInTheDocument();
+
+    // Preview rows appear while the uncapped full list is still loading.
+    resolvePreview([gitRecord]);
+    expect(await screen.findByText("Git")).toBeInTheDocument();
+    expect(screen.getByText("Загружено: 1…")).toBeInTheDocument();
+    expect(screen.queryByText("GitHub CLI")).not.toBeInTheDocument();
+
+    resolveFull([gitRecord, githubCliRecord, arpRecord]);
+    await waitFor(() => expect(screen.getByText("Установлено: 3")).toBeInTheDocument());
+    expect(screen.queryByText(/Загружено:/)).not.toBeInTheDocument();
+    expect(listSpy).toHaveBeenCalledWith({ provider: "winget", limit: 80 });
+    expect(listSpy).toHaveBeenCalledWith({ provider: "winget" });
+  });
+
   it("filters by text and by upgrades, showing 'Показано X из Y' while filters are active", async () => {
     vi.spyOn(api, "listInstalled").mockResolvedValue([arpRecord, gitRecord, githubCliRecord]);
     vi.spyOn(api, "listUpgrades").mockResolvedValue([githubCliUpgrade]);

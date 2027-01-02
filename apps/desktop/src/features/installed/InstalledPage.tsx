@@ -8,6 +8,7 @@ import { ErrorState } from "../../components/ErrorState";
 import { TextInput } from "../../components/Input";
 import { PageHeader } from "../../components/PageHeader";
 import { SkeletonList } from "../../components/Skeleton";
+import { Spinner } from "../../components/Spinner";
 import { Switch } from "../../components/Switch";
 import { cx } from "../../lib/cx";
 import { settle, toastError, toastSuccess } from "../../lib/feedback";
@@ -204,6 +205,7 @@ export function InstalledPage() {
 
   const hasInstalled = allItems.length > 0;
   const filtersActive = filter.trim().length > 0 || onlyUpgradable;
+  const loadingPartial = installedQuery.isFetching && hasInstalled;
   // winget's COM read DTOs do not report install scope, so hiding the column avoids
   // a table full of "Неизвестно"; it returns automatically if a provider reports it.
   const showScope = allItems.some((item) => item.scope === "user" || item.scope === "machine");
@@ -236,16 +238,27 @@ export function InstalledPage() {
         />
         <span className="toolbar__count" aria-live="polite">
           {installedQuery.data
-            ? filtersActive
-              ? t("installed.shown", { shown: items.length, total: allItems.length })
-              : t("installed.count", { count: allItems.length })
+            ? loadingPartial && !filtersActive
+              ? (
+                <span className="toolbar__loading" role="status">
+                  <Spinner size={12} label={null} />
+                  {t("installed.loadedSoFar", { count: allItems.length })}
+                </span>
+              )
+              : filtersActive
+                ? t("installed.shown", { shown: items.length, total: allItems.length })
+                : t("installed.count", { count: allItems.length })
             : null}
         </span>
       </div>
 
       <section className="card" aria-label={t("installed.title")}>
         {installedQuery.isLoading ? (
-          <div className="card-pad">
+          <div className="card-pad installed-loading" role="status" aria-live="polite">
+            <div className="installed-loading__status">
+              <Spinner size={14} label={null} />
+              <span>{t("installed.loading")}</span>
+            </div>
             <SkeletonList rows={4} height={64} />
           </div>
         ) : installedQuery.isError && !hasInstalled ? (

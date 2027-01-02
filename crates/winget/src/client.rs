@@ -37,12 +37,12 @@ type Job = Box<dyn FnOnce(&mut SessionSlot) + Send + 'static>;
 /// Client for the Windows Package Manager COM API (reads and user-scope mutations).
 ///
 /// The client owns a read-only COM worker thread (MTA apartment, `PackageManager` and
-/// connected catalogs), a dedicated interactive search worker thread, and a lazily
-/// created mutation worker thread, each with its own COM session. Every method sends a
-/// command to the corresponding worker and waits for its reply, so COM objects are only
-/// ever touched from their owning apartment. Reads never queue behind a running mutation,
-/// and searches never queue behind background `installed`/`upgrades` reads (which can take
-/// several seconds on a cold start); mutations are serialized on the mutation worker.
+/// connected catalogs), dedicated interactive (`search`/`details`) and `installed` worker
+/// threads, and a lazily created mutation worker thread, each with its own COM session.
+/// Every method sends a command to the corresponding worker and waits for its reply, so
+/// COM objects are only ever touched from their owning apartment. Reads never queue behind
+/// a running mutation, searches/details never queue behind background `upgrades` or the
+/// progressive `installed` fetch, and `installed` does not wait for `upgrades`.
 ///
 /// The client is cheap to keep alive and can be shared between threads.
 ///
@@ -51,6 +51,7 @@ type Job = Box<dyn FnOnce(&mut SessionSlot) + Send + 'static>;
 pub struct WingetClient {
     reader: WorkerHandle,
     search_reader: WorkerHandle,
+    installed_reader: WorkerHandle,
     mutator: Mutex<Option<WorkerHandle>>,
 }
 
@@ -62,6 +63,7 @@ impl WingetClient {
         Ok(Self {
             reader: WorkerHandle::spawn("winget-com-read")?,
             search_reader: WorkerHandle::spawn("winget-com-search")?,
+            installed_reader: WorkerHandle::spawn("winget-com-installed")?,
             mutator: Mutex::new(None),
         })
     }
@@ -119,14 +121,16 @@ impl WingetClient {
     ) -> Result<PackageDetailsHit, WingetError> {
         let id = id.to_owned();
         let source = source.map(str::to_owned);
-        self.run(move |session| session.details(&id, source.as_deref()))
+        self.search_reader
+            .run(move |session| session.details(&id, source.as_deref()))
     }
 
     /// Lists installed packages, correlated with available remote packages when possible.
     ///
     /// `limit == 0` requests no limit.
     pub fn installed(&self, limit: u32) -> Result<ListResult<InstalledHit>, WingetError> {
-        self.run(move |session| session.installed(limit))
+        self.installed_reader
+            .run(move |session| session.installed(limit))
     }
 
     /// Returns installed packages for which winget reports an available update.
@@ -262,6 +266,12 @@ impl WingetClient {
                 "failed to reset search COM session after mutation"
             );
         }
+        if let Err(err) = self.installed_reader.reset_session() {
+            tracing::warn!(
+                error = %err,
+                "failed to reset installed COM session after mutation"
+            );
+        }
     }
 }
 
@@ -271,6 +281,7 @@ impl Drop for WingetClient {
         // current job; workers own their COM objects and uninitialize COM on exit.
         self.reader.shutdown();
         self.search_reader.shutdown();
+        self.installed_reader.shutdown();
         let mutator = match self.mutator.lock() {
             Ok(mut guard) => guard.take(),
             Err(poisoned) => poisoned.into_inner().take(),

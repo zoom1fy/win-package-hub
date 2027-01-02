@@ -212,6 +212,7 @@ async fn run_live(started: Instant) {
         ListInstalledRequestDto {
             provider: Some("winget".into()),
             force: true,
+            limit: None,
         },
     )
     .await
