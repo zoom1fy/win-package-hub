@@ -42,6 +42,10 @@ pub enum WingetError {
     #[error("invalid argument: {0}")]
     InvalidArgument(&'static str),
 
+    /// A newer search request replaced this one before it reached the catalog.
+    #[error("search superseded by a newer request")]
+    SearchSuperseded,
+
     /// No remote catalog is usable for automatic composite operations.
     #[error("no usable package sources are available (all sources are explicit or require agreement acceptance)")]
     NoUsableSources,

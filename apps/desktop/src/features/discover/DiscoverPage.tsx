@@ -24,7 +24,7 @@ import { PackageDetailsPane } from "./PackageDetailsPane";
 import { ResultList } from "./ResultList";
 
 /** Debounce between the last keystroke and a search request. */
-export const SEARCH_DEBOUNCE_MS = 300;
+export const SEARCH_DEBOUNCE_MS = 400;
 
 /** Discover: master-detail package search with debounce, badges and install actions. */
 export function DiscoverPage() {

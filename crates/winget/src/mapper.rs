@@ -580,6 +580,7 @@ pub(crate) fn map_winget_error(
             }
         }
         WingetError::InvalidArgument(message) => ProviderError::InvalidRequest(message.to_owned()),
+        WingetError::SearchSuperseded => ProviderError::Cancelled,
         WingetError::NoUsableSources => ProviderError::Unavailable {
             reason: REASON_NO_USABLE_SOURCES.to_owned(),
             details: None,
@@ -1640,6 +1641,14 @@ mod tests {
         let pkg = PackageRef::new(provider(), "Git.Git").with_source("winget");
         let err = map_winget_error(com_error(0x8007_0005), &provider(), Some(&pkg));
         assert_eq!(err, ProviderError::RequiresElevation { package: Some(pkg) });
+    }
+
+    #[test]
+    fn superseded_search_maps_to_cancelled() {
+        assert_eq!(
+            map_winget_error(WingetError::SearchSuperseded, &provider(), None),
+            ProviderError::Cancelled
+        );
     }
 
     #[test]

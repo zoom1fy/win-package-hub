@@ -151,6 +151,8 @@ struct Inner {
     client: tokio::sync::Mutex<Option<Arc<WingetClient>>>,
     /// CLI executor used by `set_pin`/`export` (injectable in unit tests).
     cli: Arc<dyn CliExecutor>,
+    /// Monotonic id of the newest search request; older queued jobs are skipped.
+    search_generation: AtomicU64,
 }
 
 /// Winget provider implementing [`wingui_core::PackageProvider`].
@@ -189,6 +191,7 @@ impl WingetProvider {
                 id: winget_provider_id(),
                 client: tokio::sync::Mutex::new(None),
                 cli: Arc::new(WingetCli::detect()),
+                search_generation: AtomicU64::new(0),
             }),
         }
     }
@@ -201,6 +204,7 @@ impl WingetProvider {
                 id: winget_provider_id(),
                 client: tokio::sync::Mutex::new(Some(client)),
                 cli: Arc::new(WingetCli::detect()),
+                search_generation: AtomicU64::new(0),
             }),
         }
     }
@@ -213,6 +217,7 @@ impl WingetProvider {
                 id: winget_provider_id(),
                 client: tokio::sync::Mutex::new(None),
                 cli,
+                search_generation: AtomicU64::new(0),
             }),
         }
     }
@@ -868,6 +873,8 @@ impl PackageProvider for WingetProvider {
         query.validate()?;
         let provider = &self.inner.id;
         let run = async {
+            let generation = self.inner.search_generation.fetch_add(1, Ordering::SeqCst) + 1;
+            let generation_state = Arc::clone(&self.inner);
             let client = self
                 .client()
                 .await
@@ -878,8 +885,12 @@ impl PackageProvider for WingetProvider {
                 sources: query.sources.clone(),
                 exact_id: query.exact_id,
             };
-            let raw =
-                run_blocking(move || client.search_with_options(&text, limit, &options)).await?;
+            let raw = run_blocking(move || {
+                client.search_with_options_if(&text, limit, &options, move || {
+                    generation_state.search_generation.load(Ordering::SeqCst) == generation
+                })
+            })
+            .await?;
             let result = raw.map_err(|err| mapper::map_winget_error(err, provider, None))?;
             Ok(mapper::map_search_result(provider, result))
         };

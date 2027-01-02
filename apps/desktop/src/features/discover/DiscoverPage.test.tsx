@@ -495,17 +495,16 @@ describe("DiscoverPage", () => {
         query: { text: "git", sources: ["winget"], limit: 50, exact_id: false },
       });
 
-      // "Все источники" goes back to sources: null.
+      // "Все источники" goes back to the cached all-sources result: it is fresh for a
+      // minute, so no extra winget request is made and the rows appear immediately.
       fireEvent.change(select, { target: { value: "" } });
-      await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(3), { timeout: 2000 });
-      expect(searchSpy).toHaveBeenLastCalledWith({
-        provider: "winget",
-        query: { text: "git", sources: null, limit: 50, exact_id: false },
-      });
+      expect(await screen.findByText("Git")).toBeInTheDocument();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(searchSpy).toHaveBeenCalledTimes(2);
 
       // Selecting another source triggers its own search.
       fireEvent.change(select, { target: { value: "msstore" } });
-      await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(4), { timeout: 2000 });
+      await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(3), { timeout: 2000 });
       expect(searchSpy).toHaveBeenLastCalledWith({
         provider: "winget",
         query: { text: "git", sources: ["msstore"], limit: 50, exact_id: false },

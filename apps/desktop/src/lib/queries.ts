@@ -106,9 +106,9 @@ export function useSearchPackages(
       }),
     enabled: active,
     placeholderData: keepPreviousData,
-    // Changing the query text or the source filter always triggers a fresh search
-    // (returning to a cached filter shows its results immediately and revalidates).
-    staleTime: 0,
+    // Search hits change slowly; keeping them fresh for a minute makes repeat queries
+    // and source-filter toggles instant while a new query still goes to winget.
+    staleTime: 60_000,
   });
 }
 
